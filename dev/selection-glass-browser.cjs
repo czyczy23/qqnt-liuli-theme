@@ -101,7 +101,10 @@ let browser;
   assert.match(first.pillShadow, /inset/, '药丸应带内阴影');
   report.cases.push({ name: '定位 + 材质 + 接管选中底', result: first });
 
-  // 切换选中：弹簧从旧行弹到新行，中途应过冲（Q 弹）
+  // 切换选中：弹簧从旧行弹到新行，中途应过冲（Q 弹）。
+  // 起点与峰值都从 Element.animate() 的关键帧里读（拿不到才退回 state().peak）：
+  // 曲线是先在 JS 里整条算完再一次性交给合成器的，所以这两个数不依赖采样到哪一帧，
+  // 也不依赖机器快慢——之前逐帧采样 max、以及「两帧后读起点」在负载高时都会翻车。
   const spring = await page.evaluate(async () => {
     const frame = () => new Promise(r => requestAnimationFrame(r));
     const host = document.querySelector('.recent-contact');
@@ -110,26 +113,57 @@ let browser;
     rows[4].classList.add('recent-contact-item--selected');
     // 药丸的 y 是相对 .recent-contact 的，行 top 是视口坐标，要换到同一空间
     const target = rows[4].getBoundingClientRect().top - host.getBoundingClientRect().top;
-    const samples = [];
-    // 按墙钟时间等：这个无头页的 rAF 约 217Hz，按帧数等会不等够模拟时间
+    const tyOf = t => {
+      if (!t || t === 'none') return NaN;
+      let m = /matrix3d\(([^)]+)\)/.exec(t);
+      if (m) return Number(m[1].split(',')[13]);
+      m = /matrix\(([^)]+)\)/.exec(t);
+      if (m) return Number(m[1].split(',')[5]);
+      m = /translate3d\(\s*0(?:px)?\s*,\s*(-?[\d.]+)px/.exec(t);
+      return m ? Number(m[1]) : NaN;
+    };
+    // 等动画真的挂上（有上限，避免慢机器上拿到空数组）
+    let ys = [];
+    let pill = null;
+    for (let i = 0; i < 240; i++) {
+      pill = host.querySelector(':scope > .liuli-sel-glass');
+      const anims = pill && pill.getAnimations ? pill.getAnimations() : [];
+      for (const anim of anims) {
+        const frames = anim.effect && anim.effect.getKeyframes ? anim.effect.getKeyframes() : [];
+        const got = frames.map(f => tyOf(f.transform)).filter(Number.isFinite);
+        if (got.length) ys = got;
+      }
+      if (ys.length) break;
+      await frame();
+    }
+    const st0 = window.__liuliSelectionGlass.state();
+    const fromKeys = ys.length > 0;
+    const start = fromKeys ? ys[0] : st0.y;
+    const peak = fromKeys ? Math.max(...ys) : st0.peak;
+    // 之后只等收敛，不再采样任何几何
     const started = performance.now();
+    let waited = 0;
     for (let i = 0; i < 4000; i++) {
       await frame();
+      waited++;
       const s = window.__liuliSelectionGlass.state();
-      samples.push(s.y);
       if (!s.running && i > 5) break;
       if (performance.now() - started > 6000) break;
     }
-    const pill = host.querySelector(':scope > .liuli-sel-glass');
-    const pr = pill.getBoundingClientRect();
-    const rr = rows[4].getBoundingClientRect();
+    var pillEl = host.querySelector(':scope > .liuli-sel-glass');
+    var pr = pillEl.getBoundingClientRect();
+    var rr = rows[4].getBoundingClientRect();
+    var settled = window.__liuliSelectionGlass.state();
     return {
       target,
-      start: samples[0],
-      max: Math.max(...samples),
-      end: samples[samples.length - 1],
-      frames: samples.length,
-      running: window.__liuliSelectionGlass.state().running,
+      start,
+      peak,
+      max: peak,
+      peakSource: fromKeys ? 'keyframes' : 'state.peak',
+      keyframeCount: ys.length,
+      end: settled.y,
+      frames: waited,
+      running: settled.running,
       settledTop: pr.top,
       rowTop: rr.top
     };

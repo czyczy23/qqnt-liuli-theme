@@ -318,7 +318,9 @@
     } catch (error) {
       return false;
     }
-    motion = { anim, curve, target };
+    // 曲线已经整条算完，峰值顺手记下来：测试读它，不必逐帧采样碰运气。
+    const peak = curve.reduce((acc, point) => (point.y > acc ? point.y : acc), -Infinity);
+    motion = { anim, curve, target, peak };
     running = true;
     anim.onfinish = finishMotion;
     return true;
@@ -641,7 +643,15 @@
     apply,
     dispose,
     state() {
-      return { enabled, hasPill: !!pill, y: currentY(), v: currentV(), running: !!motion, geom };
+      return {
+        enabled,
+        hasPill: !!pill,
+        y: currentY(),
+        v: currentV(),
+        running: !!motion,
+        peak: motion ? motion.peak : null,
+        geom
+      };
     }
   };
 })();
