@@ -30,6 +30,8 @@
   const DAMPING = 0.6; // 阻尼比：0.6 约 9% 过冲，够 Q 弹又不会来回晃
   const SCROLL_SETTLE = 160; // 滚动停稳多久后重新量一次几何
   const SCROLLING = 120; // 这段时间内算「正在滚」，不量几何
+  const SAMPLE = 0.008; // 弹簧曲线关键帧采样步长（秒）
+  const MAX_MOTION = 0.72; // 一次弹簧最长 720ms 就必须收住
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   let enabled = false;
@@ -54,6 +56,11 @@
   let y = 0;
   let v = 0;
   let running = false;
+  // 合成器动画：曲线一次算完交给 Element.animate()，主线程被占住也不会停
+  let motion = null; // { anim, curve, target }
+  let geomKey = '';
+  let clipKey = '';
+  let transformKey = '';
 
   function setActive(on) {
     const body = document.body;
@@ -153,44 +160,181 @@
     rim.style.backgroundImage = 'url("' + next.url + '")';
   }
 
-  function paint() {
-    if (!pill || !geom) return;
-    const clipTop = Math.max(0, geom.vpTop - y);
-    const clipBottom = Math.max(0, y + geom.height - geom.vpBottom);
-    const shown = clipTop < geom.height && clipBottom < geom.height;
-    const speed = Math.abs(v);
+  // 几何 / 裁剪 / transform 三块各自去重：没变就不碰 style。
+  // 只有 transform 会每帧变，而且它由合成器动画推进（见 startMotion）。
+  function transformFor(value, velocity) {
+    const speed = Math.abs(velocity);
     const sy = 1 + Math.min(0.42, speed / 2600);
     const sx = 1 - Math.min(0.05, speed / 9000);
-    pill.style.cssText =
-      'left:' +
-      geom.left.toFixed(2) +
-      'px;top:0;width:' +
-      geom.width.toFixed(2) +
-      'px;height:' +
-      geom.height.toFixed(2) +
-      'px;transform:translate3d(0,' +
-      y.toFixed(2) +
+    return (
+      'translate3d(0,' +
+      value.toFixed(2) +
       'px,0) scale(' +
       sx.toFixed(4) +
       ',' +
       sy.toFixed(4) +
-      ');clip-path:inset(' +
-      clipTop.toFixed(2) +
-      'px 0 ' +
-      clipBottom.toFixed(2) +
-      'px 0);visibility:' +
-      (shown ? 'visible' : 'hidden') +
-      ';';
+      ')'
+    );
+  }
+
+  function paintGeometry() {
+    if (!pill || !geom) return;
+    const key = geom.left + '|' + geom.width + '|' + geom.height;
+    if (key === geomKey) return;
+    geomKey = key;
+    pill.style.left = geom.left.toFixed(2) + 'px';
+    pill.style.top = '0px';
+    pill.style.width = geom.width.toFixed(2) + 'px';
+    pill.style.height = geom.height.toFixed(2) + 'px';
+  }
+
+  function paintClip(value) {
+    if (!pill || !geom) return;
+    const clipTop = Math.max(0, geom.vpTop - value);
+    const clipBottom = Math.max(0, value + geom.height - geom.vpBottom);
+    const shown = clipTop < geom.height && clipBottom < geom.height;
+    const key = Math.round(clipTop * 100) + '|' + Math.round(clipBottom * 100) + '|' + (shown ? 1 : 0);
+    if (key === clipKey) return;
+    clipKey = key;
+    pill.style.clipPath =
+      'inset(' + clipTop.toFixed(2) + 'px 0 ' + clipBottom.toFixed(2) + 'px 0)';
+    pill.style.visibility = shown ? 'visible' : 'hidden';
+  }
+
+  function paintTransform(value, velocity, force) {
+    if (!pill) return;
+    const css = transformFor(value, velocity);
+    if (!force && css === transformKey) return;
+    transformKey = css;
+    pill.style.transform = css;
+  }
+
+  // 静态刷新：几何 + 裁剪 + 当前位置（切行前的瞬移、滚动跟随都走这里）
+  function paint() {
+    paintGeometry();
+    paintClip(y);
+    paintTransform(y, v && motion ? v : 0);
+  }
+
+  // ── 弹簧曲线：与旧版同一组 RESPONSE/DAMPING、同样四子步积分，只是先算完整条 ──
+  //    8ms 采样，240Hz 下每段约 3.4 帧，折线看不出来。
+  function springCurve(y0, v0, target) {
+    const w = (2 * Math.PI) / RESPONSE;
+    const h = SAMPLE / 4;
+    const points = [{ t: 0, y: y0, v: v0 }];
+    let cy = y0;
+    let cv = v0;
+    let t = 0;
+    while (t < MAX_MOTION) {
+      for (let i = 0; i < 4; i++) {
+        const a = -w * w * (cy - target) - 2 * DAMPING * w * cv;
+        cv += a * h;
+        cy += cv * h;
+      }
+      t += SAMPLE;
+      if (!Number.isFinite(cy) || !Number.isFinite(cv)) break;
+      points.push({ t, y: cy, v: cv });
+      if (Math.abs(cy - target) < 0.4 && Math.abs(cv) < 6) break;
+    }
+    points.push({ t: t + SAMPLE, y: target, v: 0 });
+    return points;
+  }
+
+  function sampleCurve(points, ms) {
+    const t = Math.max(0, ms) / 1000;
+    const last = points[points.length - 1];
+    if (t >= last.t) return last;
+    let lo = 0;
+    let hi = points.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (points[mid].t <= t) lo = mid;
+      else hi = mid;
+    }
+    const a = points[lo];
+    const b = points[hi];
+    const k = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0;
+    return { t, y: a.y + (b.y - a.y) * k, v: a.v + (b.v - a.v) * k };
+  }
+
+  function currentY() {
+    if (!motion) return y;
+    return sampleCurve(motion.curve, motion.anim.currentTime || 0).y;
+  }
+
+  function currentV() {
+    if (!motion) return 0;
+    return sampleCurve(motion.curve, motion.anim.currentTime || 0).v;
+  }
+
+  // commit=true：把当前位置留下来；false：外部已安排好位置，直接按掉动画。
+  function stopMotion(commit) {
+    if (!motion) return;
+    const { anim, curve } = motion;
+    const snapshot = sampleCurve(curve, anim.currentTime || 0);
+    anim.onfinish = null;
+    motion = null;
+    running = false;
+    if (commit) {
+      y = snapshot.y;
+      v = snapshot.v;
+    } else {
+      v = 0;
+    }
+    try {
+      anim.cancel();
+    } catch (error) {}
+  }
+
+  function finishMotion() {
+    if (!motion) return;
+    const { anim, target } = motion;
+    anim.onfinish = null;
+    motion = null;
+    running = false;
+    y = target;
+    v = 0;
+    // 先把落点写进 inline style，再撤动画：不会有一帧回到旧位置
+    paintTransform(target, 0, true);
+    paintClip(target);
+    try {
+      anim.cancel();
+    } catch (error) {}
+  }
+
+  // 只动 transform 的关键帧动画：元素本来就有 will-change:transform，
+  // 这条动画由合成器推进，主线程被 QQ 重建聊天区卡住时也能继续滑。
+  function startMotion(target) {
+    if (!pill || typeof pill.animate !== 'function' || reducedMotion.matches) return false;
+    const curve = springCurve(currentY(), currentV(), target);
+    const total = curve[curve.length - 1].t * 1000;
+    if (!(total > 16)) return false;
+    const frames = curve.map(point => ({ transform: transformFor(point.y, point.v) }));
+    stopMotion(false);
+    let anim;
+    try {
+      anim = pill.animate(frames, { duration: total, easing: 'linear', fill: 'forwards' });
+    } catch (error) {
+      return false;
+    }
+    motion = { anim, curve, target };
+    running = true;
+    anim.onfinish = finishMotion;
+    return true;
   }
 
   function hide() {
+    stopMotion(false);
     geom = null;
     currentId = null;
     pillShown = false;
     running = false;
     y = 0;
     v = 0;
-    if (pill) pill.style.cssText = 'display:none;';
+    geomKey = '';
+    clipKey = '';
+    transformKey = '';
+    if (pill) pill.style.display = 'none';
     if (rimHandle) {
       rimHandle.release();
       rimHandle = null;
@@ -198,33 +342,16 @@
     }
   }
 
-  function step(now) {
+  // 动画在合成器上跑，这里每帧只做两件不写 DOM 的事：采样给 state() 用、
+  // 看 clip 数值变没变（药丸跨到顶部搜索栏/视口外时才写一次 style）。
+  function step() {
     stepFrame = 0;
-    if (!enabled || !geom) return;
-    const ty = targetY();
-    if (running) {
-      const dt = Math.min(0.034, Math.max(0.001, (now - (lastFrameAt || now)) / 1000));
-      lastFrameAt = now;
-      const w = (2 * Math.PI) / RESPONSE;
-      const h = dt / 4;
-      for (let i = 0; i < 4; i++) {
-        const a = -w * w * (y - ty) - 2 * DAMPING * w * v;
-        v += a * h;
-        y += v * h;
-      }
-      // 视觉上已经分辨不出差别就停，别为了 0.05px 继续每帧重绘
-      if (Math.abs(y - ty) < 0.4 && Math.abs(v) < 6) {
-        y = ty;
-        v = 0;
-        running = false;
-        lastFrameAt = 0;
-      }
-    } else {
-      y = ty;
-      v = 0;
-    }
-    paint();
-    if (running) scheduleStep();
+    if (!enabled || !motion) return;
+    const snapshot = sampleCurve(motion.curve, motion.anim.currentTime || 0);
+    y = snapshot.y;
+    v = snapshot.v;
+    paintClip(y);
+    if (motion) scheduleStep();
   }
 
   // 两条调度路径：step 只按已有几何推弹簧（滚动时用，零 DOMRect 读取），
@@ -264,7 +391,13 @@
   function onScroll() {
     lastScrollAt = performance.now();
     if (!enabled) return;
-    scheduleStep();
+    // 滚动时弹簧让位：直接按 scrollTop 差值跟手，避免动效和滚动手感打架
+    stopMotion(true);
+    y = targetY();
+    v = 0;
+    paintGeometry();
+    paintClip(y);
+    paintTransform(y, 0);
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = setTimeout(() => {
       settleTimer = 0;
@@ -395,6 +528,13 @@
     const changed = id !== currentId;
     // 滚动中不量几何：位置靠 scrollTop 差值跟着走，停稳后再校一次
     if (!changed && scrolling()) return;
+    if (!changed && motion && geom) {
+      // 已经在弹了，别因为一次无关的 mutation 把它按成瞬移
+      pillShown = true;
+      paintGeometry();
+      paintClip(currentY());
+      return;
+    }
     const hadGeom = !!geom;
     if (!measure()) {
       hide();
@@ -403,17 +543,18 @@
     currentId = id;
     syncRim();
     const ty = targetY();
-    if (changed && hadGeom && pillShown && !reducedMotion.matches) {
-      running = true;
-      lastFrameAt = performance.now();
-    } else {
-      y = ty;
-      v = 0;
-      running = false;
-    }
+    const wasShown = pillShown;
     pillShown = true;
+    if (pill) pill.style.display = '';
+    paintGeometry();
+    if (changed && hadGeom && wasShown && !reducedMotion.matches && startMotion(ty)) {
+      scheduleStep();
+      return;
+    }
+    stopMotion(false);
+    y = ty;
+    v = 0;
     paint();
-    if (running) scheduleStep();
   }
 
   function teardown() {
@@ -433,6 +574,7 @@
       clearTimeout(pinTimer);
       pinTimer = 0;
     }
+    stopMotion(false);
     unbind();
     if (rimHandle) {
       rimHandle.release();
@@ -451,6 +593,9 @@
     running = false;
     y = 0;
     v = 0;
+    geomKey = '';
+    clipKey = '';
+    transformKey = '';
     setActive(false);
   }
 
@@ -479,7 +624,7 @@
     apply,
     dispose,
     state() {
-      return { enabled, hasPill: !!pill, y, v, running, geom };
+      return { enabled, hasPill: !!pill, y: currentY(), v: currentV(), running: !!motion, geom };
     }
   };
 })();
