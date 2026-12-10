@@ -1,76 +1,50 @@
 /* ============================================================
- * 琉璃 · 液态玻璃（Liquid Glass）— 高光/柔光层
+ * 琉璃 · 液态玻璃（Liquid Glass）— 高光 / 内阴影 / 外投影
  * ------------------------------------------------------------
- * 复刻 Kyant0/AndroidLiquidGlass 的 Backdrop Highlight.Default：
- *   paint.strokeWidth = ceil(width) * 2  → 1px 环
- *   paint.blur(0.25dp)                  → 极轻微柔化
- *   color = White 0.5，blendMode = Plus
- *   强度 = pow(|dot(gradSd, (cos45, sin45))|, falloff)
- * iOS 26 / Backdrop 的实机观感是：清澈的玻璃面 + 一圈细而亮的白边
- * （左上最亮、右下稍暗）+ 极淡的表面柔光，所以这里：
- *   .liuli-glass-highlight = 1px 方向性亮环（mask 掏空）+ 轻微外发光
- *   .liuli-glass-sheen     = 左上表面光 + 顶部两角的小高光
+ * 复刻 Kyant0/AndroidLiquidGlass 的 Backdrop：
+ *   Highlight.Default  强度 = pow(|dot(gradSd, (cos45, sin45))|, falloff)
+ *                      stroke 2×ceil(0.5dp) 裁进形状 → 轮廓内侧 1px 环
+ *                      color = White α0.5，blendMode = Plus
+ *   InnerShadow.Default radius 24dp、offset (0, 24dp)、Black α0.15
+ *   Shadow.Default      radius 24dp、offset (0, 4dp)、Black α0.1
+ * 环带的逐像素强度由 renderer/liquid-glass.js 烘进贴图 alpha（不能用
+ * conic-gradient 近似：它是按绕中心的角度分布的，长条面板上会变成
+ * 「只有左上角一道光」）。表面柔光层已按参考库去掉——参考库的玻璃面是干净的。
  *
  * 折射与色散不在这里：由 renderer/liquid-glass.js 写入内联
- * backdrop-filter: url(#liuli-glass-N) <原模糊>（先折射后模糊）。
+ * backdrop-filter: <色滤镜/模糊> url(#liuli-glass-N)（色滤镜 ⇒ 模糊 ⇒ 折射）。
  * ============================================================ */
 
 .liuli-glass-highlight,
-.liuli-glass-sheen,
 .liuli-glass-depth {
   display: none;
 }
 
-/* mask-composite 用来把实心背景掏空成 1px 环；不支持就干脆不显示，
- * 绝不能退化成「整块半透明白色盖在玻璃上」。 */
-@supports (-webkit-mask-composite: xor) {
-  .liuli-glass-highlight {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: 22;
-    padding: 1px;
-    border-radius: inherit;
-    pointer-events: none;
-    background: conic-gradient(
-      from 0deg at 50% 50%,
-      rgba(255, 255, 255, 0.015) 0deg,
-      rgba(255, 255, 255, 0) 26deg,
-      rgba(255, 255, 255, 0) 232deg,
-      rgba(255, 255, 255, 0.06) 262deg,
-      rgba(255, 255, 255, var(--ll-glass-ring-alpha, 0.3)) 300deg,
-      rgba(255, 255, 255, 0.06) 338deg,
-      rgba(255, 255, 255, 0) 360deg
-    );
-    filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.16));
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    mix-blend-mode: plus-lighter;
-  }
-
-  /* 亮色主题玻璃本身接近白色，加色高光要更亮一点才看得出来。 */
-  body[data-liuli-dark='0'] .liuli-glass-highlight {
-    background: conic-gradient(
-      from 0deg at 50% 50%,
-      rgba(255, 255, 255, 0.02) 0deg,
-      rgba(255, 255, 255, 0) 26deg,
-      rgba(255, 255, 255, 0) 232deg,
-      rgba(255, 255, 255, 0.1) 262deg,
-      rgba(255, 255, 255, var(--ll-glass-ring-alpha-light, 0.45)) 300deg,
-      rgba(255, 255, 255, 0.1) 338deg,
-      rgba(255, 255, 255, 0) 360deg
-    );
-  }
+/* 高光环带（方向强度）由 renderer/liquid-glass.js 烘进贴图的 alpha 通道，
+ * 这里只负责铺满元素、plus-lighter 叠加和整体透明度。贴图没生成时背景为空，
+ * 不会退化成「整块半透明白色盖在玻璃上」。 */
+.liuli-glass-highlight {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  border-radius: inherit;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  mix-blend-mode: plus-lighter;
+  /* Backdrop HighlightStyle.Default 的 color = White α0.5 */
+  opacity: var(--ll-glass-ring-alpha, 0.5);
 }
 
-/* 厚度层：顶部倒角受光 + 底部暗边 + 内侧柔和压暗，
- * 让玻璃看起来是有厚度的亚克力板，而不是一张悬浮纸片。 */
+/* 亮色主题玻璃本身接近白色，加色高光要更亮一点才看得出来。 */
+body[data-liuli-dark='0'] .liuli-glass-highlight {
+  --ll-glass-ring-alpha: 0.62;
+}
+
+/* 内阴影：Backdrop InnerShadow.Default —— radius 24dp、offset (0, 24dp)、Black α0.15。
+ * 画法是「形状减去下移 24dp 的形状」再整体模糊（sigma = radius）并裁在形状内，
+ * 结果是顶部内侧一条柔和暗带。CSS 的 blur-radius 是 2σ，所以写 48px。 */
 .liuli-glass-depth {
   display: block;
   position: absolute;
@@ -78,69 +52,19 @@
   z-index: 20;
   border-radius: inherit;
   pointer-events: none;
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.36),
-    inset 0 2px 6px rgba(255, 255, 255, 0.16),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.2),
-    inset 0 0 24px rgba(0, 0, 0, 0.07);
+  box-shadow: inset 0 24px 48px rgba(0, 0, 0, 0.15);
 }
 
-body[data-liuli-dark='0'] .liuli-glass-depth {
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.5),
-    inset 0 2px 6px rgba(255, 255, 255, 0.2),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.12),
-    inset 0 0 24px rgba(0, 0, 0, 0.04);
-}
-
-/* 外投影：让玻璃与背后的壁纸产生空间距离（Backdrop 的 Shadow.Default）。
- * 用 !important 覆盖主题里较平的 box-shadow；后来注入的样式表在同等
- * 特异性与重要性下优先，所以这里能稳定生效。 */
+/* 外投影：Backdrop Shadow.Default —— radius 24dp（sigma）、offset (0, radius/6 = 4dp)、
+ * Black α0.1，画法是「模糊后的形状减去形状本身」，所以只在玻璃外侧。
+ * CSS blur-radius = 2σ = 48px。用 !important 覆盖主题里较平的 box-shadow。 */
 .liuli-glass-lens {
-  box-shadow:
-    0 16px 40px -14px rgba(0, 0, 0, 0.38),
-    0 4px 14px -6px rgba(0, 0, 0, 0.22) !important;
-}
-
-body[data-liuli-dark='0'] .liuli-glass-lens {
-  box-shadow:
-    0 16px 40px -14px rgba(40, 30, 10, 0.22),
-    0 4px 14px -6px rgba(40, 30, 10, 0.12) !important;
-}
-
-/* 表面柔光 + 顶部两角的小高光；plus-lighter 只做加亮，不改变色相，
- * 对文字对比度影响很小。 */
-.liuli-glass-sheen {
-  display: block;
-  position: absolute;
-  inset: 0;
-  z-index: 21;
-  border-radius: inherit;
-  pointer-events: none;
-  background:
-    radial-gradient(54px 20px at 10% 0%, rgba(255, 255, 255, 0.15), transparent 72%),
-    radial-gradient(38px 15px at 88% 0%, rgba(255, 255, 255, 0.07), transparent 72%),
-    radial-gradient(
-      130% 95% at 16% -12%,
-      rgba(255, 255, 255, var(--ll-glass-sheen-alpha, 0.1)) 0%,
-      rgba(255, 255, 255, 0) 58%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, calc(var(--ll-glass-sheen-alpha, 0.1) * 0.5)) 0%,
-      rgba(255, 255, 255, 0) 38%
-    );
-  mix-blend-mode: plus-lighter;
-  opacity: 0.95;
-}
-
-body[data-liuli-dark='0'] .liuli-glass-sheen {
-  --ll-glass-sheen-alpha: 0.07;
+  box-shadow: 0 4px 48px rgba(0, 0, 0, 0.1) !important;
 }
 
 /* 关闭高光时把两层藏掉（引擎在不开高光时不建这些节点，这里只是兜底） */
 .liuli-glass-highlight[hidden],
-.liuli-glass-sheen[hidden] {
+.liuli-glass-depth[hidden] {
   display: none !important;
 }
 

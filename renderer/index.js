@@ -984,7 +984,11 @@
     liquidGlass: true,
     glassStrength: 44,
     glassEdge: 28,
-    glassDispersion: 0.55,
+    // 色散是 3 通道分离折射（3×feColorMatrix + 3×feDisplacementMap + 2×feBlend），
+    // 真机实测把会话列表的滚动帧率从 138fps 压到 77fps（240Hz 屏、同会话交替测量），默认改关；
+    // 需要彩边的用户可以在设置里自己拉起来（拉动后依旧生效）。
+    glassDispersion: 0,
+    glassFalloff: 1,
     glassDepth: true,
     glassHighlight: true,
     glassTint: 'brand',
@@ -1011,7 +1015,7 @@
       cfg[key] = cfg[key] !== false;
     }
     cfg.glassTint = ['brand', 'dark', 'light'].includes(cfg.glassTint) ? cfg.glassTint : 'brand';
-    for (const [key, min, max] of [['glassStrength', 0, 80], ['glassEdge', 0, 80], ['glassDispersion', 0, 1]]) {
+    for (const [key, min, max] of [['glassStrength', 0, 80], ['glassEdge', 0, 80], ['glassDispersion', 0, 1], ['glassFalloff', 0.1, 8]]) {
       const n = Number(cfg[key]);
       cfg[key] = Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : DEFAULT_SETTINGS[key];
     }
@@ -1033,6 +1037,13 @@
       if (raw && raw.truncateMessageNames === true && raw.llFullNamesMigrated !== true) {
         raw.truncateMessageNames = false;
         raw.llFullNamesMigrated = true;
+        try { localStorage.setItem(LL_STORAGE_KEY, JSON.stringify(raw)); } catch (e) {}
+      }
+      // 色散默认改关（真机实测滚动帧率 77 → 138fps）：旧存档里存的 0.55 / 手拉过的值
+      // 一并迁到 0，否则老用户会继续吃这份开销。迁移只做一次，之后用户自己调的值保留。
+      if (raw && raw.llGlassDispersionOff !== true) {
+        raw.glassDispersion = 0;
+        raw.llGlassDispersionOff = true;
         try { localStorage.setItem(LL_STORAGE_KEY, JSON.stringify(raw)); } catch (e) {}
       }
       return llNormalizeSettings(raw);
@@ -1280,10 +1291,10 @@
       const popupBlurPx = Math.max(12, glassBlurPx + 4);
       const tintName = LL_GLASS_TINT[llModeCfg.glassTint] ? llModeCfg.glassTint : 'brand';
       const tint = LL_GLASS_TINT[tintName];
-      b.style.setProperty('--ll-glass-blur', 'blur(' + glassBlurPx.toFixed(1) + 'px) saturate(1.6)');
+      b.style.setProperty('--ll-glass-blur', 'saturate(1.6) blur(' + glassBlurPx.toFixed(1) + 'px)');
       b.style.setProperty('--ll-glass-fill', glassFill.toFixed(3));
       b.style.setProperty('--ll-glass-popup-fill', popupFill.toFixed(3));
-      b.style.setProperty('--ll-glass-popup-blur', 'blur(' + popupBlurPx.toFixed(1) + 'px) saturate(1.8)');
+      b.style.setProperty('--ll-glass-popup-blur', 'saturate(1.8) blur(' + popupBlurPx.toFixed(1) + 'px)');
       b.style.setProperty('--ll-glass-popup-tint', tint);
       b.style.setProperty('--ll-float-bg', 'rgba(' + tint + ', ' + popupFill.toFixed(3) + ')');
       b.style.setProperty('--ll-menu-bg', 'rgba(' + tint + ', ' + popupFill.toFixed(3) + ')');
@@ -1357,7 +1368,8 @@
           edge: Number(llModeCfg.glassEdge),
           dispersion: Number(llModeCfg.glassDispersion),
           depthEffect: llModeCfg.glassDepth !== false,
-          highlight: llModeCfg.glassHighlight !== false
+          highlight: llModeCfg.glassHighlight !== false,
+          highlightFalloff: Number(llModeCfg.glassFalloff)
         });
       } catch (error) {
         console.warn('[theme] liquid glass failed:', error && error.message);
@@ -1508,9 +1520,21 @@
       max: 1,
       step: 0.01,
       unit: '',
-      hint: 'RGB 三通道分离折射产生的彩色镶边（Backdrop 的 chromaticAberration）',
+      hint:
+        'RGB 三通道分离折射产生的彩色镶边（Backdrop 的 chromaticAberration）。' +
+        '滤镜链是三条位移通道，大面积面板上很吃性能（实测滚动帧率减半），默认关闭',
       pct: v => v * 100,
       display: v => Math.round(v * 100) + '%'
+    },
+    {
+      key: 'glassFalloff',
+      label: '高光集中度',
+      min: 0.5,
+      max: 6,
+      step: 0.1,
+      unit: '',
+      hint: '边缘高光向对角集中的程度（Backdrop HighlightStyle.Default 的 falloff；1 = 四条边均匀偏亮）',
+      display: v => Number(v).toFixed(1)
     },
     {
       key: 'dimLight',

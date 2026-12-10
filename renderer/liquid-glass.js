@@ -14,12 +14,19 @@
  *     coord = coord + d * grad
  *
  *   CSS 版：
- *     backdrop-filter: url(#liuli-glass-N) <原有模糊>
+ *     backdrop-filter: <原有色滤镜/模糊> url(#liuli-glass-N)
  *     filter = feImage(SDF 位移贴图) + feDisplacementMap(scale = 2 * amount)
  *     贴图 R/G 通道编码 grad 方向，负位移 = 向内采样（不会采到元素外的透明区）。
  *
- * 边缘高光（Highlight.Default）用 1px 环 + plus-lighter 混合近似，
- * 样式见 assets/liquid-glass.css。
+ *   顺序照参考库文档：color filter ⇒ blur ⇒ lens（先饱和、再模糊、最后折射）。
+ *   早年把 url(#lens) 放在 blur 前面，是因为当时玻璃直接用 18px 材质模糊，位移会
+ *   被糊掉；现在玻璃只吃 ~4.7px 模糊（材质模糊 ×0.26），按参考库顺序边缘是
+ *   「把已经柔和的背板弯折」，比「先扭清晰背板再糊掉」更接近 iOS。
+ *
+ * 边缘高光（Highlight.Default）逐像素复刻 DefaultHighlightShaderString：
+ *   intensity = pow(|dot(gradSd, (cos angle, sin angle))|, falloff)
+ *   只画在轮廓内侧 ringWidth 宽的环带上，白色 + plus-lighter（CSS 里 opacity = 0.5），
+ *   样式见 assets/liquid-glass.css。
  *
  * 色散（chromaticAberration）与 depthEffect 也已复刻：
  *   - depthEffect：grad = normalize(gradSd + normalize(centered))，贴图里直接算进梯度；
@@ -42,7 +49,11 @@
     dispersion: 0.55, // 色散强度 0..1（Backdrop 的 chromaticAberration），0 关闭
     depthEffect: true, // Backdrop lens(depthEffect)：给边缘折射叠加向心的厚度项
     highlight: true,
+    highlightAngle: 45, // HighlightStyle.Default(angle)：高光法线方向，度
+    highlightFalloff: 1, // HighlightStyle.Default(falloff)：pow 指数，越大越集中在对角
+    ringWidth: 1, // 高光环宽度（轮廓内侧），px；Backdrop 是 stroke 2×ceil(0.5dp) 裁进形状
     maxMapDim: 512, // 位移贴图最长边；越大越精细、越慢
+    maxHighlightDim: 1024, // 高光贴图最长边
     minSize: 20, // 小于 20px 的玻璃（小按钮等）不做透镜
     scanDelay: 140,
     bootDelays: [0, 240, 800, 1600, 3200]
@@ -245,6 +256,131 @@
     };
   }
 
+  // ── 高光贴图 ───────────────────────────────────────────────
+  // 逐像素复刻 DefaultHighlightShaderString：
+  //   grad      = gradSdRoundedRect(centered, halfSize, min(radius * 1.5, min(hx, hy)))
+  //   normal    = (cos angle, sin angle)
+  //   intensity = pow(|dot(grad, normal)|, falloff)
+  // Backdrop 把这个 shader 当描边画笔（stroke 2×ceil(width)，裁进形状），所以只有
+  // 轮廓内侧 ringWidth 宽的环带出高光；这里直接把环带烘进 alpha 通道，
+  // 四条直边 ≈0.707、左上与右下角 1.0、右上与左下角 0。
+  var highlightMaps = new Map(); // key -> { key, url, refs }
+
+  function highlightKey(w, h, radii, angle, falloff, ringWidth, dpr) {
+    var r = radii
+      .map(function (v) {
+        return Math.round(v * 10) / 10;
+      })
+      .join(',');
+    return (
+      Math.ceil(w) +
+      'x' +
+      Math.ceil(h) +
+      '|' +
+      r +
+      '|' +
+      Math.round(angle) +
+      '|' +
+      Math.round(falloff * 20) +
+      '|' +
+      Math.round(ringWidth * 10) +
+      '|' +
+      Math.round(dpr * 100)
+    );
+  }
+
+  function buildHighlightMap(w, h, radii, angle, falloff, ringWidth, dpr) {
+    var scale = Math.min(Math.max(1, dpr), 2);
+    scale = Math.min(scale, CONFIG.maxHighlightDim / Math.max(w, h));
+    if (!(scale > 0)) scale = 1;
+    var mw = Math.max(2, Math.ceil(w * scale));
+    var mh = Math.max(2, Math.ceil(h * scale));
+    var hx = w / 2;
+    var hy = h / 2;
+    var sx = w / mw;
+    var sy = h / mh;
+    var gradMin = Math.min(hx, hy);
+    var rad = (angle * Math.PI) / 180;
+    var nx = Math.cos(rad);
+    var ny = Math.sin(rad);
+    var canvas = document.createElement('canvas');
+    canvas.width = mw;
+    canvas.height = mh;
+    var ctx = canvas.getContext('2d');
+    var img = ctx.createImageData(mw, mh);
+    var data = img.data;
+    for (var py = 0; py < mh; py++) {
+      var cy = (py + 0.5) * sy - hy;
+      for (var px = 0; px < mw; px++) {
+        var cx = (px + 0.5) * sx - hx;
+        var o = (py * mw + px) * 4;
+        var radius = radiusAt(cx, cy, radii);
+        var sd = sdRoundedRect(cx, cy, hx, hy, radius);
+        // 外沿由元素的 border-radius 裁掉，这里只做 ±0.5px 抗锯齿；
+        // 内沿在 ringWidth 处收口，中间是完整的 1px 亮带。
+        var outer = Math.max(0, Math.min(1, 0.5 - sd));
+        var inner = Math.max(0, Math.min(1, ringWidth + 0.5 + sd));
+        var cover = outer * inner;
+        if (cover <= 0) continue;
+        var gradRadius = Math.min(radius * 1.5, gradMin);
+        var g = gradSdRoundedRect(cx, cy, hx, hy, gradRadius);
+        var d = Math.abs(g[0] * nx + g[1] * ny);
+        var intensity = falloff === 1 ? d : Math.pow(d, falloff);
+        data[o] = 255;
+        data[o + 1] = 255;
+        data[o + 2] = 255;
+        data[o + 3] = Math.round(255 * intensity * cover);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return { url: canvas.toDataURL('image/png'), mw: mw, mh: mh };
+  }
+
+  function currentDpr() {
+    try {
+      return Number(window.devicePixelRatio) || 1;
+    } catch (e) {
+      return 1;
+    }
+  }
+
+  function obtainHighlightMap(w, h, radii) {
+    var key = highlightKey(
+      w,
+      h,
+      radii,
+      CONFIG.highlightAngle,
+      CONFIG.highlightFalloff,
+      CONFIG.ringWidth,
+      currentDpr()
+    );
+    var rec = highlightMaps.get(key);
+    if (rec) {
+      rec.refs++;
+      return rec;
+    }
+    var map = buildHighlightMap(
+      w,
+      h,
+      radii,
+      CONFIG.highlightAngle,
+      CONFIG.highlightFalloff,
+      CONFIG.ringWidth,
+      currentDpr()
+    );
+    rec = { key: key, url: map.url, refs: 1 };
+    highlightMaps.set(key, rec);
+    return rec;
+  }
+
+  function releaseHighlightMap(key) {
+    if (!key) return;
+    var rec = highlightMaps.get(key);
+    if (!rec) return;
+    rec.refs--;
+    if (rec.refs <= 0) highlightMaps.delete(key);
+  }
+
   // ── SVG filter 容器 ────────────────────────────────────────
   function ensureSvg() {
     if (svg && svg.isConnected) return svg;
@@ -399,7 +535,7 @@
     filters.clear();
   }
 
-  // ── 高光层 ─────────────────────────────────────────────────
+  // ── 高光层 / 内阴影层 ─────────────────────────────────────
   function applyHighlight(rec, cs) {
     if (!CONFIG.highlight) {
       removeHighlight(rec);
@@ -408,40 +544,40 @@
     var el = rec.el;
     if (rec.overlay && rec.overlay.isConnected) {
       if (rec.overlay.parentElement !== el) el.appendChild(rec.overlay);
-      if (!rec.popup) ensureSheen(rec, el);
       ensureDepth(rec, el);
-      return;
+    } else {
+      // 绝对定位的高光层需要元素自己是定位上下文；static 元素不冒险改布局，跳过。
+      if (cs.position === 'static') {
+        stats.skipped++;
+        return;
+      }
+      var ov = document.createElement('div');
+      ov.className = 'liuli-glass-highlight';
+      ov.setAttribute('aria-hidden', 'true');
+      el.appendChild(ov);
+      rec.overlay = ov;
+      ensureDepth(rec, el);
     }
-    // 绝对定位的高光层需要元素自己是定位上下文；static 元素不冒险改布局，跳过。
-    if (cs.position === 'static') {
-      stats.skipped++;
-      return;
+    // 尺寸、圆角、角度、falloff、dpr 任一变化就换一张贴图（key 里都带着）
+    var key = highlightKey(
+      rec.w,
+      rec.h,
+      rec.radii,
+      CONFIG.highlightAngle,
+      CONFIG.highlightFalloff,
+      CONFIG.ringWidth,
+      currentDpr()
+    );
+    if (rec.highlightKey !== key) {
+      var map = obtainHighlightMap(rec.w, rec.h, rec.radii);
+      releaseHighlightMap(rec.highlightKey);
+      rec.highlightKey = map.key;
+      rec.overlay.style.backgroundImage = 'url("' + map.url + '")';
     }
-    var ov = document.createElement('div');
-    ov.className = 'liuli-glass-highlight';
-    ov.setAttribute('aria-hidden', 'true');
-    el.appendChild(ov);
-    rec.overlay = ov;
-    if (!rec.popup) ensureSheen(rec, el);
-    ensureDepth(rec, el);
   }
 
-  // 表面柔光（左上角亮、向下淡出）——参考 liquid-glass-webgl 的
-  // onDrawSurface 白色高光与 iOS 玻璃的「光从左上打进来」的观感。
-  function ensureSheen(rec, el) {
-    if (rec.sheen && rec.sheen.isConnected) {
-      if (rec.sheen.parentElement !== el) el.appendChild(rec.sheen);
-      return;
-    }
-    var sh = document.createElement('div');
-    sh.className = 'liuli-glass-sheen';
-    sh.setAttribute('aria-hidden', 'true');
-    el.appendChild(sh);
-    rec.sheen = sh;
-  }
-
-  // 厚度层：内阴影（顶部亮线 + 底部暗线 + 内侧柔暗）——
-  // 参考真实玻璃的倒角受光：让玻璃像有厚度的亚克力板，而不是一张纸片。
+  // 内阴影层（Backdrop InnerShadow.Default）：顶部内侧一条柔和暗带，
+  // 参数在 assets/liquid-glass.css。
   function ensureDepth(rec, el) {
     if (rec.depth && rec.depth.isConnected) {
       if (rec.depth.parentElement !== el) el.appendChild(rec.depth);
@@ -461,12 +597,8 @@
       } catch (e) {}
       rec.overlay = null;
     }
-    if (rec.sheen) {
-      try {
-        rec.sheen.remove();
-      } catch (e) {}
-      rec.sheen = null;
-    }
+    releaseHighlightMap(rec.highlightKey);
+    rec.highlightKey = '';
     if (rec.depth) {
       try {
         rec.depth.remove();
@@ -621,7 +753,7 @@
         popup: popup,
         pseudo: pseudo,
         overlay: null,
-        sheen: null,
+        highlightKey: '',
         depth: null
       };
       els.set(el, rec);
@@ -635,8 +767,8 @@
     if (pseudo) {
       // 右键菜单：不碰元素自身的 backdrop-filter（会破坏 fixed 子菜单定位），
       // 只写自定义属性，由 liquid-glass.css 把它套到 ::before 上。
-      var popupBase = 'var(--ll-glass-popup-blur, blur(7px) saturate(1.6))';
-      composed = 'url(#' + f.id + ') ' + popupBase;
+      var popupBase = 'var(--ll-glass-popup-blur, saturate(1.6) blur(7px))';
+      composed = popupBase + ' url(#' + f.id + ')';
       try {
         el.style.setProperty('--ll-glass-lens-filter', composed);
         el.dataset.liuliGlassLens = '1';
@@ -647,10 +779,11 @@
       }
     } else {
       var base = carrier ? 'var(--ll-glass-blur, var(--ll-material-blur))' : baseBackdrop(el, bf);
-      // 顺序很关键：必须「先折射、后模糊」。若先 blur(18px) 再位移，背板已经被
-      // 磨成平滑渐变，位移几乎看不出来（lab2/run5 对照实验）；把 url(#lens)
-      // 放到 blur 前面，位移作用在清晰背板上，再被模糊，边缘折射才可见。
-      composed = base ? 'url(#' + f.id + ') ' + base : 'url(#' + f.id + ')';
+      // 顺序照参考库文档：color filter ⇒ blur ⇒ lens。位移作用在已经模糊过的背板上，
+      // 边缘是「把柔和背板弯折」，比「先扭清晰背板再糊掉」更接近 iOS。
+      // 早年的「必须先折射后模糊」是 18px 材质模糊下的结论（lab2/run5），现在玻璃
+      // 只吃 ~4.7px 模糊（材质模糊 ×0.26），前提已经不成立。
+      composed = base ? base + ' url(#' + f.id + ')' : 'url(#' + f.id + ')';
       try {
         el.style.setProperty('backdrop-filter', composed, 'important');
         el.style.setProperty('-webkit-backdrop-filter', composed, 'important');
@@ -735,7 +868,10 @@
         edge: CONFIG.edge,
         dispersion: CONFIG.dispersion,
         depthEffect: CONFIG.depthEffect,
-        highlight: CONFIG.highlight
+        highlight: CONFIG.highlight,
+        highlightAngle: CONFIG.highlightAngle,
+        highlightFalloff: CONFIG.highlightFalloff,
+        ringWidth: CONFIG.ringWidth
       }
     };
   }
@@ -803,6 +939,7 @@
   function teardownElements() {
     dropAllElements();
     releaseAllFilters();
+    highlightMaps.clear();
     appliedSig = '';
     updateStats();
   }
@@ -817,7 +954,11 @@
       // 量化到 0.05，避免拖滑条时每帧重建整条 3 通道滤镜链
       dispersion: Math.round(dispersion * 20) / 20,
       depthEffect: cfg.depthEffect !== false,
-      highlight: cfg.highlight !== false
+      highlight: cfg.highlight !== false,
+      highlightAngle: toNumber(cfg.highlightAngle, 45, 0, 360),
+      // 量化到 0.05，拖滑条时不每帧重建高光贴图
+      highlightFalloff: Math.round(toNumber(cfg.highlightFalloff, 1, 0.1, 8) * 20) / 20,
+      ringWidth: toNumber(cfg.ringWidth, 1, 0.5, 4)
     };
     if (next.enabled && (next.strength < 1 || next.edge < 1)) {
       // Backdrop 的 lens() 在 refractionHeight/Amount <= 0 时直接返回，这里同样退化为关闭
@@ -831,6 +972,9 @@
     CONFIG.dispersion = next.dispersion;
     CONFIG.depthEffect = next.depthEffect;
     CONFIG.highlight = next.highlight;
+    CONFIG.highlightAngle = next.highlightAngle;
+    CONFIG.highlightFalloff = next.highlightFalloff;
+    CONFIG.ringWidth = next.ringWidth;
     appliedSig = sig;
     if (!CONFIG.enabled) {
       if (changed) teardownElements();
@@ -899,7 +1043,19 @@
     stats: function () {
       return window.__liuliGlassStats || null;
     },
-    version: '1.1.0'
+    // 给外部（选中会话的玻璃药丸等）按固定几何取一张高光环带贴图；用完要 release()
+    highlightFor: function (w, h, radii) {
+      if (!supports()) return null;
+      var map = obtainHighlightMap(w, h, radii || [0, 0, 0, 0]);
+      return {
+        key: map.key,
+        url: map.url,
+        release: function () {
+          releaseHighlightMap(map.key);
+        }
+      };
+    },
+    version: '1.2.0'
   };
 
   window.LiuliGlass = api;
