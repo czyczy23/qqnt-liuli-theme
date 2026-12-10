@@ -976,7 +976,8 @@
     customColor: DEFAULT_SOURCE,
     showMessageTitles: true,
     showMessageIdentity: true,
-    truncateMessageNames: true,
+    // 本 fork 与上游的默认值差异：昵称默认完整显示（上游按气泡宽度省略）。
+    truncateMessageNames: false,
     ...window.__liuliNameShadow?.toSettings()
   };
   const DIM_MAX = 0.8;
@@ -1005,7 +1006,15 @@
   }
   async function loadSettings() {
     try {
-      return llNormalizeSettings(JSON.parse(localStorage.getItem(LL_STORAGE_KEY) || '{}'));
+      const raw = JSON.parse(localStorage.getItem(LL_STORAGE_KEY) || '{}');
+      // 上游 .13 默认「昵称按气泡宽度省略」，会把短消息的昵称截成一个字。
+      // 本 fork 改为默认完整显示；一次性迁移旧存档，避免旧设置把 true 带过来。
+      if (raw && raw.truncateMessageNames === true && raw.llFullNamesMigrated !== true) {
+        raw.truncateMessageNames = false;
+        raw.llFullNamesMigrated = true;
+        try { localStorage.setItem(LL_STORAGE_KEY, JSON.stringify(raw)); } catch (e) {}
+      }
+      return llNormalizeSettings(raw);
     } catch {
       return { ...DEFAULT_SETTINGS };
     }

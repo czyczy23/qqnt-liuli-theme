@@ -340,7 +340,9 @@
 .msg-content-container .user-name > .text-ellipsis,
 .msg-content-container .user-name > span,
 .message-container .user-name .q-tag {
-  color: var(--ll-brand) !important;
+  /* 品牌色直接当昵称色在浅色玻璃气泡上对比度太低（壁纸取色偏浅时会看不清）。
+   * 与气泡上的正文色混合，保留品牌调性同时保证可读性。 */
+  color: color-mix(in srgb, var(--ll-brand) 55%, var(--ll-on-glass) 45%) !important;
 }
 
 /* 身份标签：品牌淡底 + 品牌字 */
