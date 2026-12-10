@@ -1561,7 +1561,28 @@
       });
     } catch (e) {}
   }
+  // #64：QQ 9.9.36 的输入区可能晚于主题首帧才拿到尺寸。旧逻辑在 rect 还无效时
+  // 直接把 overlay 隐藏后就再也不挂（表情/+ 按钮消失），这里加有限次重试。
+  var llInputMountTries = 0;
+  function llRetryInputMount() {
+    if (llInputMountTries >= 40) return;
+    llInputMountTries += 1;
+    setTimeout(function () {
+      try { mountInputBar(); } catch (e) {}
+    }, 400);
+  }
+  // 显隐都用 inline !important：layout.css 在 data-liuli-av / forward-visible
+  // 状态下会用 !important 把 overlay 隐藏，普通内联 flex 压不过它。
+  function setOverlayDisplay(mode) {
+    var ov = document.getElementById('liuli-input-overlay');
+    if (!ov) return;
+    ov.style.setProperty('display', mode, 'important');
+  }
   function mountInputBar() {
+    try {
+      window.__llMountDebug = window.__llMountDebug || { calls: 0, flex: 0, none: 0 };
+      window.__llMountDebug.calls += 1;
+    } catch (e) {}
     try {
       /* #52：独立聊天窗（#/chat）也套主窗的 TG 单行输入条；
        * 迷你窗等其它非主窗口保留 QQ 原生输入区，不挂代理按钮。 */
@@ -1570,19 +1591,31 @@
       if (!mainLike || document.body.dataset.liuliInputLayout === 'native') {
         const nativeOverlay = document.getElementById('liuli-input-overlay');
         if (nativeOverlay) nativeOverlay.style.display = 'none';
+        try { window.__llMountDebug.none += 1; window.__llMountDebug.last = 'native'; } catch (e) {}
         return;
       }
       var overlay = buildInputOverlay();
-      var area = document.querySelector('.chat-input-area');
+      // #65：页面里可能同时存在多个 .chat-input-area（旧的 0x0 no-copy 副本 + 真正
+      // 可见的那个）。以前用 querySelector 拿第一个，命中 0x0 副本就永远隐藏 overlay。
+      // 这里遍历所有候选，选第一个真正可见（有尺寸、在视口内）的。
+      var area = null;
+      var r = null;
+      var candidates = document.querySelectorAll('.chat-input-area');
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var cr = candidates[ci].getBoundingClientRect();
+        if (cr.width >= 100 && cr.height >= 20 && cr.bottom >= 0 && cr.top <= window.innerHeight) {
+          area = candidates[ci];
+          r = cr;
+          break;
+        }
+      }
       if (!area) {
-        overlay.style.display = 'none';
+        setOverlayDisplay('none');
+        try { window.__llMountDebug.none += 1; window.__llMountDebug.last = 'no-area'; } catch (e) {}
+        llRetryInputMount();
         return;
       }
-      var r = area.getBoundingClientRect();
-      if (r.width < 100 || r.height < 20 || r.bottom < 0 || r.top > window.innerHeight) {
-        overlay.style.display = 'none';
-        return;
-      }
+      llInputMountTries = 0;
       var box = area.querySelector('.msg-input');
       var br = box ? box.getBoundingClientRect() : r;
       var bar = document.querySelector('.chat-func-bar');
@@ -1591,7 +1624,16 @@
       var panel = document.querySelector('.expression-panel');
       var panelOpen = !!(panel && panel.getBoundingClientRect().height > 10);
       if (overlay.parentElement !== area) area.appendChild(overlay);
-      overlay.style.display = 'flex';
+      // 真正的转发/多选状态才隐藏 overlay；其余情况用 inline !important 显示，
+      // 避免样式表里的 display:none !important 压掉主题按钮。
+      if (document.body.hasAttribute('data-liuli-forward-visible')) {
+        setOverlayDisplay('none');
+        return;
+      }
+      // 用 inline !important 覆盖 CSS 里的 display:none（layout.css 在 data-liuli-av /
+      // forward-visible 状态下会 !important 隐藏 overlay，正常聊天时不该生效）。
+      setOverlayDisplay('flex');
+      try { window.__llMountDebug.flex += 1; window.__llMountDebug.last = 'flex'; } catch (e) {}
       overlay.style.left = Math.round(br.left + 6) + 'px';
       overlay.style.top = Math.round(br.bottom - 6 - 28) + 'px';
       if (moreBtn && moreBtn.dataset.open !== (expanded ? '1' : '0')) {
@@ -3681,10 +3723,14 @@
       let anyVisible = false;
       const nextHosts = new Set();
       for (const bar of current) {
-        const inline = bar.getAttribute('style') || '';
         const host = bar.parentElement;
-        const hasMsgInput = !!host?.querySelector(':scope > .msg-input');
-        const visible = hasMsgInput && !inline.includes('display: none') && !inline.includes('display:none');
+        // 不能只看 inline style：QQ 9.9.36 会常驻 .forward-ops，靠样式表/祖先控制显隐，
+        // 只看 inline 会误判为可见，导致 body[data-liuli-forward-visible] 常驻，
+        // 进而把 #liuli-input-overlay 永久隐藏（表情/+ 按钮消失）。
+        const cs = getComputedStyle(bar);
+        const box = bar.getBoundingClientRect();
+        const visible = cs.display !== 'none' && cs.visibility !== 'hidden' &&
+          box.width > 0 && box.height > 0;
         if (visible !== bar.hasAttribute(forwardAttribute)) bar.toggleAttribute(forwardAttribute, visible);
         forwardBars.add(bar);
         if (host) {
@@ -6642,6 +6688,17 @@
       }
       installRowEntryMotion();
       installPageObserver();
+      // #64：输入区 overlay 自愈。QQ 9.9.36 路由切换/聊天加载时 chat-input-area
+      // 会短暂 resize，旧逻辑隐藏 overlay 后没有后续 mount，表情/＋按钮就消失。
+      // 这里低频重挂一次（只做一次 querySelector + 一次 rect，代价很小）。
+      try {
+        setTimeout(function () {
+          try { mountInputBar(); } catch (e) {}
+        }, 600);
+        setInterval(function () {
+          try { mountInputBar(); } catch (e) {}
+        }, 1200);
+      } catch (e) {}
       try {
         installSwitchMotion();
       } catch (e) {
