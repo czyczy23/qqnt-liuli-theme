@@ -61,6 +61,7 @@
   let geomKey = '';
   let clipKey = '';
   let transformKey = '';
+  let measureRetry = 0;
 
   function setActive(on) {
     const body = document.body;
@@ -528,16 +529,28 @@
     const changed = id !== currentId;
     // 滚动中不量几何：位置靠 scrollTop 差值跟着走，停稳后再校一次
     if (!changed && scrolling()) return;
-    if (!changed && motion && geom) {
-      // 已经在弹了，别因为一次无关的 mutation 把它按成瞬移
+    const hadGeom = !!geom;
+    const prevTop = geom ? geom.top : null;
+    if (!measure()) {
+      // 虚拟列表可能正把这一行回收/换掉：先等下一帧再量，别立刻把药丸摘掉
+      if (measureRetry < 3) {
+        measureRetry++;
+        scheduleSync();
+        return;
+      }
+      measureRetry = 0;
+      hide();
+      return;
+    }
+    measureRetry = 0;
+    // 选中项没变、但这一行在列表里换了位置（收到新消息被顶到最上面、整行元素被虚拟列表
+    // 换掉、窗口缩放）：行是瞬移的，药丸也直接跟过去，不再弹一次。
+    const moved = prevTop !== null && Math.abs(geom.top - prevTop) > 0.5;
+    if (!changed && !moved && motion) {
+      // 已经在弹了，位置也没变：别因为一次无关的 mutation 把它按成瞬移
       pillShown = true;
       paintGeometry();
       paintClip(currentY());
-      return;
-    }
-    const hadGeom = !!geom;
-    if (!measure()) {
-      hide();
       return;
     }
     currentId = id;
