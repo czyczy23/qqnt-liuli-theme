@@ -335,3 +335,13 @@ body :is(.q-context-menu, .q-popover, .el-popover, .driver-popover, .more-menu)
   :is(.q-context-menu-item, .more-h-menu-item, .func-menu-label, [role='menuitem'], li) {
   color: var(--ll-on-glass) !important;
 }
+
+/* 聊天右键菜单的自动色调按行取样。显式深浅色调和取样失败沿用浮层墨色。 */
+body[data-ll-glass-tint='brand'] .q-context-menu.aio-right-click-menu > .q-context-menu-item[style*='--ll-menu-row-ink-rgb'],
+body[data-ll-glass-tint='brand'] .q-context-menu.aio-right-click-menu > .q-context-menu-item[style*='--ll-menu-row-ink-rgb']
+  > :is(.q-context-menu-item__text, .q-context-menu-item__icon) {
+  --text_primary: rgb(var(--ll-menu-row-ink-rgb)) !important;
+  --icon_primary: rgb(var(--ll-menu-row-ink-rgb)) !important;
+  --icon_secondary: rgb(var(--ll-menu-row-ink-rgb)) !important;
+  color: rgb(var(--ll-menu-row-ink-rgb)) !important;
+}

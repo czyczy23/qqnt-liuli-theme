@@ -274,6 +274,232 @@
   // 改这里必须同步那一行（两处各写一份，没有抽象）：
   // 它在壁纸和玻璃之间，所以只压底色，不压亚克力那 13%。
   const DIALOG_SCRIM = 0.36;
+  const CHAT_INK_MENU = '.q-context-menu.aio-right-click-menu';
+  const CHAT_ROW_INK = '--ll-menu-row-ink-rgb';
+  const chatInkImages = new WeakMap();
+  const chatInkRows = new Set();
+
+  function chatInkRgba(value) {
+    // Chromium serializes these sRGB backgrounds as rgb()/rgba().
+    if (!/^rgba?\(/.test(value)) return null;
+    const parts = value.match(/[\d.]+/g)?.map(Number);
+    return parts?.length >= 3 ? [parts[0], parts[1], parts[2], parts[3] ?? 1] : null;
+  }
+
+  function chatInkObjectOffset(value, free) {
+    const tokens = value.match(/calc\([^)]*\)|[^\s]+/g) || [];
+    const offset = (part, space) => {
+      if (part === 'center') return space * 0.5;
+      if (part === 'left' || part === 'top') return 0;
+      if (part === 'right' || part === 'bottom') return space;
+      if (!part) return space * 0.5;
+      const terms = [...part.matchAll(/([+-]?)\s*(\d+(?:\.\d+)?)(%|px)/g)];
+      if (!terms.length) return space * 0.5;
+      return terms.reduce((sum, [, sign, n, unit]) => sum + (sign === '-' ? -n : +n) * (unit === '%' ? space / 100 : 1), 0);
+    };
+    if (tokens.length <= 2) {
+      // Computed style normally gives x/y lengths or percentages, with keywords as a fallback.
+      if (/^(top|bottom)$/.test(tokens[0]) || /^(left|right)$/.test(tokens[1])) tokens.reverse();
+      return free.map((size, i) => offset(tokens[i], size));
+    }
+    const result = free.map(size => size / 2);
+    for (let i = 0; i < tokens.length; i++) {
+      const side = tokens[i];
+      const axis = /^(left|right)$/.test(side) ? 0 : /^(top|bottom)$/.test(side) ? 1 : -1;
+      if (axis === -1) continue;
+      const next = tokens[i + 1];
+      const distance = next && /[\d]/.test(next) ? offset(tokens[++i], free[axis]) : 0;
+      result[axis] = /^(right|bottom)$/.test(side) ? free[axis] - distance : distance;
+    }
+    return result;
+  }
+
+  function chatInkImageGeometry(el, cs) {
+    const intrinsic = [el.naturalWidth, el.naturalHeight];
+    if (!el.complete || !intrinsic.every(Boolean)) return null;
+    const rect = el.getBoundingClientRect();
+    const edges = [[cs.borderLeftWidth, cs.paddingLeft, cs.borderRightWidth, cs.paddingRight],
+      [cs.borderTopWidth, cs.paddingTop, cs.borderBottomWidth, cs.paddingBottom]].map(axis => axis.map(v => parseFloat(v) || 0));
+    const content = [cs.width, cs.height].map((v, i) => parseFloat(v) -
+      (cs.boxSizing === 'border-box' ? edges[i].reduce((sum, n) => sum + n, 0) : 0));
+    if (!content.every(v => v > 0) || !rect.width || !rect.height) return null;
+    const size = [rect.width, rect.height];
+    const origin = [rect.left, rect.top];
+    const scale = size.map((v, i) => v / (content[i] + edges[i].reduce((sum, n) => sum + n, 0)));
+    const start = origin.map((v, i) => v + (edges[i][0] + edges[i][1]) * scale[i]);
+    const contain = Math.min(...content.map((v, i) => v / intrinsic[i]));
+    let object = content;
+    switch (cs.objectFit) {
+      case 'none': object = intrinsic; break;
+      case 'contain': object = intrinsic.map(v => v * contain); break;
+      case 'cover': object = intrinsic.map(v => v * Math.max(...content.map((s, i) => s / intrinsic[i]))); break;
+      case 'scale-down': object = intrinsic.map(v => v * Math.min(1, contain)); break;
+    }
+    const offset = chatInkObjectOffset(cs.objectPosition, content.map((v, i) => v - object[i]));
+    return { intrinsic, content, object, scale, start, offset };
+  }
+
+  function chatInkImagePixel(el, geometry, x, y) {
+    if (!geometry) return undefined;
+    const { intrinsic, content, object, scale, start, offset } = geometry;
+    const point = [x, y].map((v, i) => (v - start[i]) / scale[i]);
+    const uv = point.map((v, i) => (v - offset[i]) / object[i]);
+    if (point.some((v, i) => v < 0 || v >= content[i]) || uv.some(v => v < 0 || v >= 1)) return null;
+    const src = el.currentSrc || el.src;
+    let cached = chatInkImages.get(el);
+    if (!cached || cached.src !== src || cached.width !== intrinsic[0] || cached.height !== intrinsic[1]) {
+      const canvas = document.createElement('canvas');
+      const factor = Math.min(1, 192 / Math.max(...intrinsic));
+      canvas.width = Math.max(1, Math.round(intrinsic[0] * factor));
+      canvas.height = Math.max(1, Math.round(intrinsic[1] * factor));
+      let pixels;
+      try {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+        pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      } catch (e) { /* 未解码或画布受限：保留遮挡，交给主题背景回退。 */ }
+      cached = { src, width: intrinsic[0], height: intrinsic[1], w: canvas.width, h: canvas.height, pixels };
+      chatInkImages.set(el, cached);
+    }
+    if (!cached.pixels) return undefined;
+    const index = 4 * (Math.floor(uv[1] * cached.h) * cached.w + Math.floor(uv[0] * cached.w));
+    const p = cached.pixels;
+    return [p[index], p[index + 1], p[index + 2], p[index + 3] / 255];
+  }
+
+  function chatInkBackdrop(menu, x, y, layers, fallback, plateZ, stacking) {
+    const stack = document.elementsFromPoint(x, y);
+    const first = stack.findIndex(el => menu.contains(el) && (!plateZ || el !== menu));
+    if (first === -1 && !plateZ) return { rgb: fallback, sampled: false };
+    const abovePlate = el => {
+      if (stacking.has(el)) return stacking.get(el);
+      const cs = getComputedStyle(el);
+      const root = el.parentElement && el.parentElement !== document.body ? abovePlate(el.parentElement) : null;
+      const z = root ?? (cs.zIndex !== 'auto' ? Number(cs.zIndex) :
+        cs.position === 'fixed' || cs.position === 'sticky' || Number(cs.opacity) < 1 ||
+        cs.transform !== 'none' || cs.isolation === 'isolate' || cs.filter !== 'none' || cs.backdropFilter !== 'none' ? 0 : null);
+      stacking.set(el, z);
+      return z;
+    };
+    let rgb = [0, 0, 0], remaining = 1, sampled = false;
+    const composite = (paint, opacity) => {
+      if (!paint || opacity <= 0 || paint[3] <= 0) return;
+      const alpha = paint[3] * opacity;
+      rgb = rgb.map((c, i) => c + paint[i] * alpha * remaining);
+      remaining *= 1 - alpha;
+      sampled = true;
+    };
+    for (let i = first + 1; i < stack.length && remaining > 0.001; i++) {
+      const el = stack[i];
+      // 禁用项不参与命中；当正文玻璃是正 z-index 的伪元素时，菜单壳不能代表其绘制顺序。
+      if (menu.contains(el) || (first === -1 && abovePlate(el) >= plateZ)) continue;
+      let layer = layers.get(el);
+      if (!layer) {
+        const cs = getComputedStyle(el);
+        layer = { opacity: cs.visibility === 'visible' ? Number(cs.opacity) : 0,
+          color: chatInkRgba(cs.backgroundColor), image: el.tagName === 'IMG' ? chatInkImageGeometry(el, cs) : null };
+        layers.set(el, layer);
+      }
+      if (layer.opacity === 0) continue;
+      if (el.tagName === 'IMG') {
+        const pixel = chatInkImagePixel(el, layer.image, x, y);
+        if (pixel === undefined) break;
+        if (pixel && layer.color) {
+          const alpha = pixel[3] + (1 - pixel[3]) * layer.color[3];
+          if (alpha) composite([...pixel.slice(0, 3).map((c, k) =>
+            (c * pixel[3] + layer.color[k] * (1 - pixel[3]) * layer.color[3]) / alpha), alpha], layer.opacity);
+          continue;
+        }
+        if (pixel) {
+          composite(pixel, layer.opacity);
+          continue;
+        }
+      }
+      composite(layer.color, layer.opacity);
+    }
+    return { rgb: remaining <= 0.001 ? rgb : fallback && rgb.map((c, i) => c + fallback[i] * remaining), sampled };
+  }
+
+  function syncChatMenuRowInk(body, fallback, material, ratio) {
+    const active = new Set(), menus = [];
+    if (body.dataset.llGlassTint === 'brand' && !body.hasAttribute('data-liuli-av')) {
+      const layers = new WeakMap();
+      const stacking = new WeakMap();
+      for (const menu of document.querySelectorAll(CHAT_INK_MENU)) {
+        const bounds = menu.getBoundingClientRect();
+        const left = Math.max(0, bounds.left), top = Math.max(0, bounds.top);
+        const right = Math.min(innerWidth, bounds.right), bottom = Math.min(innerHeight, bounds.bottom);
+        const root = getComputedStyle(menu);
+        if (left >= right || top >= bottom || root.visibility !== 'visible' || Number(root.opacity) === 0) continue;
+        const before = getComputedStyle(menu, '::before');
+        const plate = before.content !== 'none' && before.content !== 'normal' &&
+          (chatInkRgba(before.backgroundColor)?.[3] || before.backdropFilter !== 'none') ? before : root;
+        const plateZ = plate === before && root.zIndex === 'auto' ? Math.max(0, Number(before.zIndex) || 0) : 0;
+        const acrylic = chatInkRgba(plate.backgroundColor) || material;
+        const filter = plate.backdropFilter || plate.webkitBackdropFilter || 'none';
+        const blur = Math.min(48, parseFloat(/blur\(([\d.]+)px\)/.exec(filter)?.[1]) || 0);
+        const saturation = Number(/saturate\(([\d.]+)\)/.exec(filter)?.[1] ?? 1);
+        const step = blur * Math.SQRT2;
+        const taps = blur ? [[-step, 1], [0, 2], [step, 1]] : [[0, 1]];
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi - 0.01, v));
+        const sample = (x, y) => {
+          let sum = [0, 0, 0], count = 0, sampled = 0;
+          for (const [dx, wx] of taps) for (const [dy, wy] of taps) {
+            const p = chatInkBackdrop(menu, clamp(x + dx, left, right), clamp(y + dy, top, bottom), layers, fallback, plateZ, stacking);
+            if (!p.rgb) continue;
+            const w = wx * wy;
+            const gray = 0.213 * p.rgb[0] + 0.715 * p.rgb[1] + 0.072 * p.rgb[2];
+            sum = sum.map((v, i) => v + w * Math.max(0, Math.min(255, gray + (p.rgb[i] - gray) * saturation)));
+            count += w;
+            if (p.sampled) sampled++;
+          }
+          if (!count) return null;
+          return { rgb: sum.map((v, i) => acrylic[i] * acrylic[3] + (1 - acrylic[3]) * v / count), sampled };
+        };
+        const rows = [];
+        for (const row of menu.querySelectorAll(':scope > .q-context-menu-item')) {
+          const box = row.getBoundingClientRect();
+          const cs = getComputedStyle(row);
+          if (!box.width || !box.height || box.bottom <= top || box.top >= bottom || cs.visibility !== 'visible') continue;
+          const text = row.querySelector('.q-context-menu-item__text');
+          const icon = row.querySelector('.q-context-menu-item__icon');
+          const range = document.createRange();
+          range.selectNodeContents(text || row);
+          const label = range.getBoundingClientRect();
+          const iconBox = icon?.getBoundingClientRect();
+          const anchors = [];
+          if (iconBox?.width && iconBox.height) anchors.push([iconBox.left + iconBox.width / 2, iconBox.top + iconBox.height / 2]);
+          if (label.width && label.height) {
+            for (const part of [0.25, 0.75]) anchors.push([label.left + label.width * part, label.top + label.height / 2]);
+          }
+          if (!anchors.length) anchors.push([box.left + box.width * 0.25, box.top + box.height / 2]);
+          const rowPaint = chatInkRgba(cs.backgroundColor);
+          const points = anchors.map(([x, y]) => sample(x, y)).filter(Boolean);
+          const painted = points.map(({ rgb }) => rowPaint ? rgb.map((v, i) =>
+            rowPaint[i] * rowPaint[3] + v * (1 - rowPaint[3])) : rgb);
+          // 色彩滤镜、离散模糊和底色叠加都是估算。细节噪声、折射、伪元素、
+          // 渲染层滤镜及 pointer-events:none 的背后绘制不出现在这里。
+          let ink = null, contrast = null;
+          if (painted.length && points.some(p => p.sampled)) {
+            const dark = Math.min(...painted.map(bg => ratio(POPUP_INK_DARK, bg)));
+            const light = Math.min(...painted.map(bg => ratio(POPUP_INK_LIGHT, bg)));
+            ink = (dark >= light ? POPUP_INK_DARK : POPUP_INK_LIGHT).join(', ');
+            contrast = Number(Math.max(dark, light).toFixed(2));
+            active.add(row);
+            if (row.style.getPropertyValue(CHAT_ROW_INK) !== ink) row.style.setProperty(CHAT_ROW_INK, ink);
+          }
+          rows.push({ x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height),
+            hasText: !!text, hasIcon: !!icon, ink, contrast, painted: painted.map(rgb => rgb.map(Math.round)), samples: points.map(p => p.sampled) });
+        }
+        if (rows.length) menus.push({ blur, acrylic, rows });
+      }
+    }
+    for (const row of chatInkRows) if (!active.has(row)) row.style.removeProperty(CHAT_ROW_INK);
+    chatInkRows.clear();
+    for (const row of active) chatInkRows.add(row);
+    return menus;
+  }
+
   function syncPopupInk() {
     const b = document.body;
     if (!b) return null;
@@ -381,6 +607,10 @@
       scrimContrast: Number(scrim.contrast.toFixed(2)),
       safe: !!normal.safe
     };
+    const fallback = known ? [wallpaperAvg.r, wallpaperAvg.g, wallpaperAvg.b] : appBg;
+    debug.menuRows = syncChatMenuRowInk(b, fallback, [...acrylic, fill], ratio);
+    // 与本地浮层探针约定：只带结构、RGB 和对比度，不带菜单文案、图片地址或原始像素。
+    window.__llPopupInkDebug = debug.menuRows.length ? debug : null;
     return debug;
   }
   // 浮层打开 / 内容滚动 / 换会话之后重算墨色：节流 250ms，且只有真的存在浮层时才往下走。
@@ -390,11 +620,16 @@
     popupInkTimer = setTimeout(() => {
       popupInkTimer = 0;
       try {
-        if (document.querySelector(POPUP_SAMPLE_TARGETS)) syncPopupInk();
+        if (chatInkRows.size || window.__llPopupInkDebug || document.querySelector(POPUP_SAMPLE_TARGETS)) syncPopupInk();
       } catch (e) {}
     }, 250);
   }
   document.addEventListener('scroll', schedulePopupInk, true);
+  document.addEventListener('contextmenu', () => {
+    requestAnimationFrame(() => {
+      if (document.querySelector(CHAT_INK_MENU)) syncPopupInk();
+    });
+  }, true);
   setInterval(schedulePopupInk, 600);
   function chromaticSourceFromCanvas(ctx, w, h) {
     let px;
