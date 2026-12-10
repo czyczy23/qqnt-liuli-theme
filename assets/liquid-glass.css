@@ -86,7 +86,8 @@ body .q-context-menu.liuli-glass-lens.is-pure:has(> .q-context-menu-item)::befor
  * blur(4.7px)），但画面上看不到 —— 负 z-index 的伪元素在「滚动容器 + 合成层」里被吃掉，
  * 隔离环境同样结构能正常显示，所以只能换机制：与侧栏面板一致，材质直接画在元素本体上，
  * 不再用 ::before。变量、模糊、填充与噪声全部沿用面板那一组，没有另配比例。 */
-body .q-context-menu.more-menu:not(#ll) {
+body .q-context-menu.more-menu:not(#ll),
+body > .liuli-help-glass-plate {
   background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
   /* 2026-12-10 11:4x：与右键菜单、侧栏面板完全一致 —— 面板算出来是
    * saturate(1.6) blur(4.7px) url(#liuli-glass-N)，这里也吃引擎写的 --ll-glass-lens-filter
@@ -151,6 +152,7 @@ body .q-context-menu:not(.more-menu):not(#ll):not(:has(.q-context-sub-menu__cont
 /* 内嵌的回应条和帮助子菜单需要独立采样背后的消息和壁纸。
  * Chromium 会把 fixed 父菜单合成到一层，子层即使有环带也可能采不到外部背景。
  * 两个菜单都挂在 body 下，沿用 QQ 的 top/left，只把父菜单变成定位壳。 */
+body > .q-context-menu.more-menu:not(#ll):has(> .q-context-sub-menu > .q-context-sub-menu__container),
 body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) {
   position: absolute !important;
   z-index: auto !important;
@@ -158,6 +160,7 @@ body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrappe
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+body > .q-context-menu.more-menu:not(#ll):has(> .q-context-sub-menu > .q-context-sub-menu__container)::before,
 body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers)::before {
   content: "" !important;
   position: absolute !important;
@@ -172,18 +175,62 @@ body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrappe
   animation: none !important;
 }
 /* 内容与环带在各自绘制面前面，包裹层不创建新的合成边界。 */
+body > .q-context-menu.more-menu:not(#ll):has(> .q-context-sub-menu > .q-context-sub-menu__container) > :not(.q-context-sub-menu, .liuli-glass-highlight, .liuli-glass-depth),
 body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > :not(.menu-stickers-wrapper, .liuli-glass-highlight, .liuli-glass-depth) {
   position: relative;
   z-index: 4001;
 }
+body > .q-context-menu.more-menu:not(#ll):has(> .q-context-sub-menu > .q-context-sub-menu__container) > :is(.liuli-glass-highlight, .liuli-glass-depth),
 body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > :is(.liuli-glass-highlight, .liuli-glass-depth) {
   z-index: 4001;
+}
+body > .q-context-menu.more-menu:not(#ll):has(> .q-context-sub-menu > .q-context-sub-menu__container) > .q-context-sub-menu > .q-context-sub-menu__container {
+  position: absolute !important;
+  z-index: 4002 !important;
 }
 body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > .menu-stickers-wrapper {
   animation: none !important;
 }
 body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > .menu-stickers-wrapper > .menu-stickers {
   z-index: 4002;
+}
+
+/* 帮助子菜单的本体位于「更多」菜单的滚动容器内。背板在视口层绘制，
+ * 用锚点跟随原生子菜单，和主菜单共用动态配色与模糊。文字与高光仍归原生容器。 */
+@supports (top: anchor(top)) and (position-visibility: anchors-visible) {
+  body > .q-context-menu.more-menu > .q-context-sub-menu > .q-context-sub-menu__container:not(#ll) {
+    --ll-help-viewport-plate: 1;
+    anchor-name: --ll-help-submenu;
+    z-index: 4003 !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+  /* 与「更多」本体共用材质声明。定位和裁切跟随原菜单，原生项仍在同一个滚动容器。 */
+  body > .liuli-help-glass-plate {
+    position: fixed;
+    position-visibility: anchors-visible;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    z-index: 4000;
+    border-radius: var(--ll-radius);
+    pointer-events: none;
+  }
+  body:not(:has(> .liuli-help-glass-plate)):has(> .q-context-menu.more-menu > .q-context-sub-menu > .q-context-sub-menu__container)::after {
+    content: "";
+    position: fixed;
+    position-anchor: --ll-help-submenu;
+    position-visibility: anchors-visible;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    z-index: 3999;
+    pointer-events: none;
+    border-radius: var(--ll-radius);
+    opacity: 1;
+    mix-blend-mode: normal;
+    background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)));
+    backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur));
+    -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur));
+  }
 }
 
 /* 浮层色调：选了「深色」就把弹层里的文字/图标切成浅色，选了「浅色」就切成

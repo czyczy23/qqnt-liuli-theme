@@ -115,10 +115,13 @@
   var PSEUDO_POPUP_SELECTOR =
     '.q-context-menu:not(.is-pure), .q-context-menu.is-pure:has(> .q-context-menu-item)';
   var TARGET_SELECTOR = CARRIER_SELECTOR + ', ' + POPUP_SELECTOR;
+  var HELP_SUBMENU_SELECTOR =
+    'body > .q-context-menu.more-menu > .q-context-sub-menu > .q-context-sub-menu__container';
 
   var els = new Map(); // element -> record
   var filters = new Map(); // key -> { id, key, el, w, h, refs }
   var filterSeq = 0;
+  var helpAnchorSeq = 0;
   var svg = null;
   var ro = null;
   var mo = null;
@@ -653,10 +656,107 @@
     } catch (e) {}
   }
 
+  function syncHelpPlate(rec, filter) {
+    var el = rec.el;
+    var current = rec.helpPlate;
+    if (current) {
+      current.node.style.setProperty('--ll-glass-lens-filter', filter);
+      current.update();
+      return;
+    }
+    var menu = el.parentElement && el.parentElement.parentElement;
+    if (!menu || menu.parentElement !== document.body || !menu.matches('.q-context-menu.more-menu')) return;
+    var node = document.createElement('div');
+    node.className = 'liuli-help-glass-plate';
+    node.setAttribute('aria-hidden', 'true');
+    var anchor = '--ll-help-glass-' + ++helpAnchorSeq;
+    var previousAnchor = el.style.getPropertyValue('anchor-name');
+    var previousPriority = el.style.getPropertyPriority('anchor-name');
+    el.style.setProperty('anchor-name', '--ll-help-submenu, ' + anchor);
+    node.style.setProperty('position-anchor', anchor);
+    node.style.setProperty('--ll-glass-lens-filter', filter);
+    var frame = 0;
+    var observer;
+    var sourceAnimation;
+    var plateAnimation;
+    function update() {
+      if (!el.isConnected || !menu.isConnected || !menu.contains(el)) {
+        dropElement(el);
+        return;
+      }
+      var bounds = menu.getBoundingClientRect();
+      var item = el.getBoundingClientRect();
+      var left = bounds.left + menu.clientLeft;
+      var top = bounds.top + menu.clientTop;
+      var inset = [top - item.top, item.right - left - menu.clientWidth,
+        item.bottom - top - menu.clientHeight, left - item.left];
+      node.style.clipPath = 'inset(' + inset.map(function (value) {
+        return Math.max(0, value) + 'px';
+      }).join(' ') + ')';
+      var style = getComputedStyle(el);
+      node.style.opacity = style.opacity;
+      node.style.visibility = style.visibility;
+      var animations = el.getAnimations();
+      var entrance = animations.find(function (anim) {
+        return anim.animationName === 'liuli-pop-in' && anim.startTime != null;
+      });
+      if (entrance !== sourceAnimation) {
+        if (plateAnimation) plateAnimation.cancel();
+        plateAnimation = null;
+        sourceAnimation = entrance;
+        if (entrance) {
+          var effect = entrance.effect;
+          var opacity = effect.getKeyframes().map(function (keyframe) {
+            return { opacity: keyframe.opacity, offset: keyframe.computedOffset, easing: keyframe.easing };
+          });
+          plateAnimation = node.animate(opacity, effect.getTiming());
+          plateAnimation.startTime = entrance.startTime;
+        }
+      }
+      if (!frame && animations.some(function (anim) {
+        return anim.pending || anim.playState === 'running';
+      })) frame = requestAnimationFrame(function () {
+        frame = 0;
+        update();
+      });
+    }
+    function onAnimation(event) {
+      if (event.target === el) update();
+    }
+    rec.helpPlate = {
+      node: node,
+      update: update,
+      dispose: function () {
+        if (frame) cancelAnimationFrame(frame);
+        if (plateAnimation) plateAnimation.cancel();
+        if (observer) observer.disconnect();
+        menu.removeEventListener('scroll', update, true);
+        el.removeEventListener('animationstart', onAnimation);
+        el.removeEventListener('animationend', onAnimation);
+        el.removeEventListener('animationcancel', onAnimation);
+        if (previousAnchor) el.style.setProperty('anchor-name', previousAnchor, previousPriority);
+        else el.style.removeProperty('anchor-name');
+        node.remove();
+      }
+    };
+    menu.after(node);
+    update();
+    menu.addEventListener('scroll', update, {capture: true, passive: true});
+    el.addEventListener('animationstart', onAnimation);
+    el.addEventListener('animationend', onAnimation);
+    el.addEventListener('animationcancel', onAnimation);
+    if (window.ResizeObserver) {
+      observer = new ResizeObserver(update);
+      observer.observe(menu);
+      observer.observe(el);
+    }
+  }
+
   function dropElement(el) {
     var rec = els.get(el);
     if (!rec) return;
     els.delete(el);
+    if (rec.helpPlate) rec.helpPlate.dispose();
     if (ro) {
       try {
         ro.unobserve(el);
@@ -713,7 +813,9 @@
     var bf = cs.backdropFilter || cs.webkitBackdropFilter || '';
     var carrier = isCarrier(el);
     var popup = isPopup(el);
-    var pseudo = isPseudoPopup(el);
+    // 视口背板独立绘制。容器只保留高光，不能再装一个内联滤镜。
+    var helpPlate = cs.getPropertyValue('--ll-help-viewport-plate').trim() === '1';
+    var pseudo = isPseudoPopup(el) || helpPlate;
     if ((!bf || bf === 'none') && !pseudo) {
       // 没有 backdrop-filter 就没有可折射的背板；右键菜单是例外——材质和模糊
       // 画在 ::before 上，走伪元素路径。
@@ -725,7 +827,9 @@
     // 否则它就只有 fill + blur、没有面板那一圈环带 —— 真机截图里就是「透明底」。
     var nestedGlass = false;
     try {
-      nestedGlass = el.matches('.menu-stickers, .menu-stickers-wrapper');
+      // 「更多」菜单里弹出的「帮助」二级菜单也是自己一块圆角玻璃：它是 more-menu 的子孙，
+      // 之前同样被这条守卫跳过，所以只有 fill + blur、没有面板那圈环带（真机截图：比主菜单浅）。
+      nestedGlass = el.matches('.menu-stickers, .menu-stickers-wrapper, .q-context-sub-menu__container');
     } catch (e) {}
     if (parent && !nestedGlass) {
       try {
@@ -812,6 +916,11 @@
         releaseFilter(key);
         return;
       }
+    }
+    if (helpPlate) syncHelpPlate(rec, composed);
+    else if (rec.helpPlate) {
+      rec.helpPlate.dispose();
+      rec.helpPlate = null;
     }
     rec.filterKey = key;
     rec.w = w;
@@ -915,6 +1024,19 @@
     if (!mo && window.MutationObserver) {
       mo = new MutationObserver(function (mutations) {
         if (!CONFIG.enabled) return;
+        // Mount the decorative plate in the same turn as the native submenu, before the
+        // general scan delay, so its fade can start on the native animation timeline.
+        mutations.forEach(function (mutation) {
+          if (mutation.type !== 'childList') return;
+          mutation.addedNodes.forEach(function (node) {
+            if (node.nodeType !== 1) return;
+            var submenu = node.matches(HELP_SUBMENU_SELECTOR) ? node : null;
+            if (!submenu && node.matches('.q-context-menu.more-menu, .q-context-sub-menu')) {
+              submenu = node.querySelector(HELP_SUBMENU_SELECTOR);
+            }
+            if (submenu) applyElement(submenu);
+          });
+        });
         for (var i = 0; i < mutations.length; i++) {
           var m = mutations[i];
           if (m.type === 'childList' && (m.addedNodes.length || m.removedNodes.length)) {
