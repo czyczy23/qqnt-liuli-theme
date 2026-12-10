@@ -38,7 +38,14 @@ test('只传颜色/材质白名单，拒绝URL与变量引用', () => {
   assert.equal(sanitizePalette({}), null);
   assert(!VARIABLES.some(name => /wallpaper|noise|bubble|layout/.test(name)));
   assert(!/url\(|position:|width:|height:|transform:|font-size:/.test(PROFILE_CSS));
-  for (const selector of PROFILE_CSS.split('}').filter(value => value.trim()).map(value => value.split('{')[0].trim())) assert(selector.startsWith('.standalone-mini-profile-container[data-liuli-standalone-profile="1"]'));
+  for (const selector of PROFILE_CSS.replace(/\/\*[\s\S]*?\*\//g, '').split('}').filter(value => value.trim()).map(value => value.split('{')[0].trim())) assert(selector.startsWith('.standalone-mini-profile-container[data-liuli-standalone-profile="1"]'));
+});
+
+test('独立窗口同步玻璃派生参数，过滤带资源的滤镜', () => {
+  const vars = sanitizePalette({ ...palette, '--ll-glass-fill': '0.260', '--ll-glass-blur': 'saturate(1.6) blur(4.2px)' });
+  assert.equal(vars['--ll-glass-fill'], '0.260');
+  assert.equal(vars['--ll-glass-blur'], 'saturate(1.6) blur(4.2px)');
+  assert.equal(sanitizePalette({ ...vars, '--ll-glass-blur': 'url(#local-filter)' })['--ll-glass-blur'], undefined);
 });
 
 test('load.js eligible 保持跳过 about:blank，独立通道单独挂接', () => {

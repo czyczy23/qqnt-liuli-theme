@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>脱敏资料卡夹具</title>
+<!-- Constructed cascade stress case. Only the outer chain and q-button classes
+     come from repository integration code. All row markup and values are invented. -->
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; font: 15px/1.5 'Microsoft YaHei', sans-serif; background: #53545b }
+  main { overflow: hidden; border-radius: 14px }
+  article { padding: 24px }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px }
+  .avatar { display: grid; place-items: center; border-radius: 50%; width: 52px; height: 52px; background: #765488; color: white; font-size: 20px }
+  strong { color: #cb699b; font-size: 19px }
+  small { display: block; color: var(--text_secondary_01) }
+  .local { --text_primary: #161819; --text_secondary_01: #222326; --text_tertiary: #252528; --icon_secondary_01: #202224 }
+  .tag { margin-left: 6px; padding: 2px 8px; border-radius: 8px; color: var(--tag_gray_text); background: var(--tag_gray_bg); --tag_gray_text: #252528; --tag_gray_bg: #303134 }
+  dl { margin: 0 } dl > div { display: flex; align-items: center; gap: 14px; padding: 6px 0 }
+  dt { min-width: 62px; color: var(--text_tertiary) } dd { margin: 0; color: var(--text_primary) }
+  svg { vertical-align: middle } .mono { fill: var(--icon_secondary_01) }
+  footer { display: flex; gap: 8px; margin-top: 18px }
+  button { flex: 1; padding: 8px 0; border: 1px solid transparent; border-radius: 8px; font: inherit }
+  .q-button { --button-secondary-default: #161819; --text_primary: #202124; background-color: var(--button-secondary-default); color: var(--text_primary) }
+  .q-button:hover { background-color: var(--button-secondary-hover) } .q-button:active { background-color: var(--button-secondary-pressed) }
+  /* Simulated higher-specificity native declaration. The installed chunk is opaque. */
+  .buddy-profile footer .q-button.q-button--primary { background: #00bdd5 !important; color: #fff !important }
+  .q-button:disabled { background-color: var(--button-secondary-disable) }
+  .q-button--primary svg { fill: var(--icon_primary, currentColor) }
+</style>
+<main class="standalone-mini-profile-container"><section class="contact-mini-profile"><article class="buddy-profile">
+  <header><div class="avatar">竹</div><div class="local"><strong>竹影样例</strong><span class="tag" data-probe="tag">样例标签</span><small data-probe="qq">QQ 号 · DEMO-0042</small></div></header>
+  <dl class="local">
+    <div><dt data-probe="label">等级</dt><dd data-probe="value">离线示例 12 级</dd></div>
+    <div><dt>特权</dt><dd><span id="emoji">🌟</span> <svg width="23" height="18" viewBox="0 0 23 18" aria-label="双色图标"><circle id="gold" cx="8" cy="9" r="7" fill="#f3af39"/><circle id="coral" cx="16" cy="9" r="6" fill="#ef7591"/></svg></dd></div>
+    <div><dt>备注</dt><dd>展示用联系人</dd></div>
+    <div><dt>签名</dt><dd data-probe="signature">今天也适合看云。</dd></div>
+    <div><dt>所在地</dt><dd><svg class="mono local" data-probe="icon" width="14" height="14" viewBox="0 0 16 16"><path d="M8 0a6 6 0 0 0-6 6c0 4 6 10 6 10s6-6 6-10a6 6 0 0 0-6-6zm0 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg> 样例城市</dd></div>
+  </dl>
+  <footer><button class="q-button"><span data-probe="secondary">更多</span></button><button class="q-button q-button--primary"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M0 1l12 5-12 5 2-5z"/></svg> <span data-probe="primary">发消息</span></button></footer>
+</article></section></main></html>

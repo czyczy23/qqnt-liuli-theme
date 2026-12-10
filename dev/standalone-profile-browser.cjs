@@ -11,12 +11,157 @@ const base = {
   '--ll-popup-bg': '#eee0f7', '--ll-acrylic': '233, 220, 241',
   '--ll-material-opacity': '.72', '--ll-material-blur': 'blur(12px) saturate(1.6)', '--ll-stroke-2': '#ab99ba'
 };
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const root = path.join(__dirname, '..');
+const output = path.join(root, 'out/profile-final');
+const fixture = fs.readFileSync(path.join(__dirname, 'fixtures/standalone-profile-synthetic.html'), 'utf8');
+const paletteSheet = fs.readFileSync(path.join(root, 'assets/palette.css'), 'utf8');
+
+// Read the actual historical stylesheet without checking out files or evaluating git content.
+function baselineCss() {
+  const js = execFileSync('git', ['show', '1b9038a:standalone-profile.cjs'], { cwd: root, encoding: 'utf8' });
+  const scope = js.match(/const SCOPE = '([^']+)';/)[1];
+  return js.split('const PROFILE_CSS = `')[1].split('`;')[0].replaceAll('${SCOPE}', scope);
+}
+
+// Read the painted background from the PNG in an empty patch of the same flat surface.
+// Foreground is the un-antialiased CSS role. This fixture uses opaque sRGB foregrounds.
+async function measureCard(frame) {
+  const png = await frame.locator('main').screenshot();
+  return frame.evaluate(async data => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + data;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const card = document.querySelector('main').getBoundingClientRect();
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const lum = ([r,g,b]) => [r,g,b].map(v => v/255).map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4)
+      .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    const rows = {};
+    for (const node of document.querySelectorAll('[data-probe]')) {
+      const property = node.tagName.toLowerCase() === 'svg' ? 'fill' : 'color';
+      const button = node.closest('button');
+      const rect = (button || node).getBoundingClientRect();
+      const x = button || node.matches('.tag') ? rect.left - card.left + 4 : 6;
+      const y = rect.top - card.top + rect.height / 2;
+      const bg = [...ctx.getImageData(Math.floor(x), Math.floor(y), 1, 1).data].slice(0, 3);
+      const color = getComputedStyle(node)[property];
+      const [low, high] = [lum(bg), lum(color.match(/[\d.]+/g).map(Number))].sort((a,b) => a-b);
+      rows[node.dataset.probe] = { color, bg, ratio: Number(((high+.05)/(low+.05)).toFixed(2)) };
+    }
+    // Count distinct saturated painted pixels in the emoji cell, independent of its text ink.
+    const emoji = document.querySelector('#emoji').getBoundingClientRect();
+    const pixels = ctx.getImageData(emoji.x - card.x, emoji.y - card.y, emoji.width, emoji.height).data;
+    const emojiColors = new Set();
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [r,g,b] = pixels.slice(i, i+3);
+      if (Math.max(r,g,b) - Math.min(r,g,b) > 60) emojiColors.add([r,g,b].join(','));
+    }
+    return { rows, vip: style('strong').color, iconFills: [style('#gold').fill, style('#coral').fill],
+      emojiColors: emojiColors.size, primaryIcon: style('.q-button--primary svg').fill,
+      material: style('.contact-mini-profile').backgroundColor, blur: style('.contact-mini-profile').backdropFilter };
+  }, png.toString('base64'));
+}
+
+async function checkButtonStates(frame) {
+  const results = {};
+  for (const role of ['primary', 'secondary']) {
+    const button = frame.locator(role === 'primary' ? '.q-button--primary' : '.q-button:not(.q-button--primary)');
+    const color = () => button.evaluate(el => getComputedStyle(el).backgroundColor);
+    // Normalize CSS colors with the same browser, independent of their serialization in the palette.
+    const expected = async state => {
+      const token = '--button-' + role + '-' + state;
+      return button.evaluate((el, token) => {
+        const probe = document.createElement('i');
+        probe.style.color = 'var(' + token + ')';
+        el.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      }, token);
+    };
+    const states = results[role] = {};
+    await button.hover();
+    states.hover = await color();
+    assert.equal(states.hover, await expected('hover'));
+    await frame.page().mouse.down();
+    states.pressed = await color();
+    assert.equal(states.pressed, await expected('pressed'));
+    await frame.page().mouse.up();
+    await button.evaluate(el => { el.disabled = true; });
+    states.disabled = await color();
+    assert.equal(states.disabled, await expected('disable'));
+    await button.evaluate(el => { el.disabled = false; });
+  }
+  await frame.page().mouse.move(0, 0);
+  return results;
+}
+
+async function compareCards(browser) {
+  fs.mkdirSync(output, { recursive: true });
+  const page = await browser.newPage({ viewport: { width: 790, height: 430 }, deviceScaleFactor: 1 });
+  await page.context().setOffline(true);
+  const report = { baseline: '1b9038a', chromium: browser.version(), fixture: 'Synthetic DOM, sRGB CSS foreground against sampled PNG background', cases: {} };
+  const historical = baselineCss();
+  for (const theme of ['dark', 'light']) {
+    for (const mode of ['solid', 'glass']) {
+      const name = theme + '-' + mode;
+      await page.setContent('<style>body{margin:12px;background:#383940;color:white;font:14px/1.5 Microsoft YaHei,sans-serif}section{display:flex;gap:12px}figure{margin:0;flex:1}iframe{width:100%;height:350px;border:0}figcaption{padding:6px 0}</style><div>脱敏离线夹具 · ' + (theme === 'dark' ? '深色' : '浅色') + ' · ' + (mode === 'solid' ? '实心' : '玻璃') + '</div><section><figure><figcaption>修复前 · 1b9038a</figcaption><iframe name="before"></iframe></figure><figure><figcaption>修复后</figcaption><iframe name="after"></iframe></figure></section>');
+      await page.addStyleTag({ content: paletteSheet });
+      const palette = await page.evaluate(({theme, variables}) => {
+        document.body.setAttribute('q-theme', theme);
+        const css = getComputedStyle(document.body);
+        return Object.fromEntries(variables.map(key => [key, css.getPropertyValue(key).trim()]).filter(([,value]) => value));
+      }, { theme, variables: testing.VARIABLES });
+      // Same base material in both cases. Glass values follow renderer/index.js for blur 16 and opacity 1.
+      Object.assign(palette, { '--ll-acrylic': theme === 'dark' ? '27, 32, 40' : '225, 232, 241',
+        '--ll-material-opacity': '1', '--ll-material-blur': 'blur(16px) saturate(1.6)' });
+      if (mode === 'glass') Object.assign(palette, { '--ll-glass-fill': '0.260', '--ll-glass-blur': 'saturate(1.6) blur(4.2px)' });
+      const entry = report.cases[name] = {};
+      for (const phase of ['before', 'after']) {
+        const frame = page.frame({ name: phase });
+        await frame.setContent(fixture);
+        await frame.evaluate(testing.watchProfile, { ...config, css: phase === 'before' ? historical : config.css });
+        await frame.evaluate(vars => window.__snowloraLiuliProfile.update(vars), testing.sanitizePalette(palette));
+        entry[phase] = await measureCard(frame);
+      }
+      entry.buttonStates = await checkButtonStates(page.frame({ name: 'after' }));
+      await page.screenshot({ path: path.join(output, name + '.png') });
+    }
+  }
+  fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  await page.close();
+  return report.cases;
+}
+
 const config = { token: 'local-profile:', variables: testing.VARIABLES, css: testing.PROFILE_CSS };
 const sourceFn = testing.watchSource.toString();
 const profileFn = testing.watchProfile.toString();
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
   try {
+    const cases = await compareCards(browser);
+    assert(cases['dark-solid'].before.rows.qq.ratio < 2);
+    assert(cases['dark-solid'].before.rows.secondary.ratio < 2);
+    assert.deepEqual(cases['dark-solid'].before.rows.primary.bg, [0, 189, 213]);
+    for (const [name, { before, after }] of Object.entries(cases)) {
+      for (const [role, value] of Object.entries(after.rows)) {
+        assert(value.ratio >= (role === 'icon' ? 3 : 4.5), name + ' ' + role + ' contrast ' + value.ratio);
+      }
+      assert.deepEqual(after.rows.primary.bg, name.startsWith('dark') ? [153,203,255] : [0,98,157]);
+      assert.equal(after.primaryIcon, after.rows.primary.color);
+      assert.equal(after.vip, before.vip);
+      assert.deepEqual(after.iconFills, before.iconFills);
+      assert(before.emojiColors > 5 && after.emojiColors > 5);
+      assert.equal(after.blur, name.endsWith('glass') ? 'saturate(1.6) blur(4.2px)' : 'blur(16px) saturate(1.6)');
+      assert.equal(after.material.includes('0.26'), name.endsWith('glass'));
+    }
     const page = await browser.newPage();
     await page.setContent('<iframe id="card" src="about:blank"></iframe><iframe id="shell" src="about:blank"></iframe><iframe id="source" src="about:blank"></iframe>');
     const card = page.frames().find(frame => frame.name() === 'card') || page.frames()[1];
@@ -54,6 +199,30 @@ const profileFn = testing.watchProfile.toString();
     assert.equal(css.root, '');
     assert.equal(css.fullTheme, false);
     assert.equal(await card.locator('#liuli-standalone-profile-style').count(), 1);
+    await card.evaluate(() => {
+      const styles = document.createElement('style');
+      styles.textContent = '.buddy-profile,.q-button{--text_primary:#18181a;--text_tertiary:#222224;--icon_secondary_01:#202022;--button-secondary-default:#080808} .detail-label{color:var(--text_tertiary)} .detail-value{color:var(--text_primary)} .q-svg-icon{fill:var(--icon_secondary_01)} .q-button{background:var(--button-secondary-default)} strong{color:#a03a82}';
+      document.head.append(styles);
+      document.querySelector('.buddy-profile').insertAdjacentHTML('afterbegin', '<strong>示例昵称</strong>' +
+        ['QQ 号', '等级', '特权', '备注', '签名', '所在地'].map(label =>
+          '<div><span class="detail-label">' + label + '</span><span class="detail-value">示例</span><svg class="q-svg-icon"><circle r="4"/></svg></div>').join('') + '<button class="q-button" id="secondary"><span>更多</span></button>');
+    });
+    const dark = { ...base, '--ll-on-glass': '#f2eaf6', '--ll-on-glass-rgb': '242, 234, 246',
+      '--ll-on-glass-2': '#d5c5dd', '--ll-popup-bg': '#221b26', '--ll-acrylic': '35, 28, 39' };
+    for (const [palette, ink, muted, plate] of [[base, '34, 27, 38', '81, 70, 90', '233, 220, 241'],
+      [dark, '242, 234, 246', '213, 197, 221', '35, 28, 39']]) {
+      await card.evaluate(vars => window.__snowloraLiuliProfile.update(vars), palette);
+      const css = (selector, key) => card.locator(selector).evaluateAll((nodes, prop) =>
+        [...new Set(nodes.map(node => getComputedStyle(node)[prop]))], key);
+      assert.deepEqual(await css('.detail-label', 'color'), ['rgb(' + muted + ')']);
+      assert.deepEqual(await css('.detail-value', 'color'), ['rgb(' + ink + ')']);
+      assert.deepEqual(await css('.q-svg-icon', 'fill'), ['rgb(' + muted + ')']);
+      assert.deepEqual(await css('strong', 'color'), ['rgb(160, 58, 130)']);
+      assert.deepEqual(await css('#secondary span', 'color'), ['rgb(' + ink + ')']);
+      assert.deepEqual(await css('#secondary', 'backgroundColor'), ['rgba(' + ink + ', 0.1)']);
+      assert.deepEqual(await css('.contact-mini-profile', 'backgroundColor'), ['rgba(' + plate + ', 0.72)']);
+      assert.deepEqual(await css('.contact-mini-profile', 'backdropFilter'), ['blur(12px) saturate(1.6)']);
+    }
     // Real MutationObserver/source -> serialized whitelist -> card update.
     const messages = [];
     page.on('console', entry => { if (entry.text().startsWith('local-source:')) messages.push(JSON.parse(entry.text().slice('local-source:'.length))); });
@@ -95,6 +264,7 @@ const profileFn = testing.watchProfile.toString();
     assert.equal(await card.locator('.standalone-mini-profile-container').evaluate(el => el.style.getPropertyValue('--ll-brand')), '#112233');
     assert.equal(await card.locator('.standalone-mini-profile-container').evaluate(el => el.style.getPropertyPriority('--ll-brand')), 'important');
     assert.equal(await card.locator('[data-liuli-standalone-profile]').count(), 0);
+    console.log('PASS 4 solid/glass × dark/light comparisons, painted backgrounds, contrast, button states, preserved decorations: out/profile-final/');
     console.log('PASS Chromium about:blank iframe: pooled late DOM, scoped buttons/material, live palette, no wallpaper/full theme, idempotence, cleanup');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

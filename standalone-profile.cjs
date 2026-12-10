@@ -10,27 +10,42 @@ const VARIABLES = Object.freeze([
   '--ll-on-glass', '--ll-on-glass-rgb', '--ll-on-glass-2', '--ll-on-glass-3',
   '--ll-surface-1', '--ll-surface-2', '--ll-popup-bg', '--ll-stroke-1', '--ll-stroke-2',
   '--ll-secondary', '--ll-tertiary', '--ll-danger', '--ll-on-danger',
-  '--ll-acrylic', '--ll-material-opacity', '--ll-material-blur'
+  '--ll-acrylic', '--ll-material-opacity', '--ll-material-blur', '--ll-glass-fill', '--ll-glass-blur'
 ]);
 
 const SCOPE = '.standalone-mini-profile-container[data-liuli-standalone-profile="1"]';
 const PROFILE_CSS = `
-${SCOPE} {
+/* Fields may redeclare neutral tokens below the card boundary. Map only role
+   tokens here; authored nickname colors, badges and SVG paints stay local. */
+${SCOPE},
+${SCOPE} .contact-mini-profile,
+${SCOPE} .buddy-profile,
+${SCOPE} .buddy-profile :where(*) {
   --text_primary: var(--ll-on-glass) !important;
   --text_primary_light: var(--ll-on-glass-2) !important;
   --text_secondary: var(--ll-on-glass-2) !important;
   --text_secondary_01: var(--ll-on-glass-2) !important;
-  --text_secondary_02: var(--ll-on-glass-3) !important;
-  --text_tertiary: var(--ll-on-glass-3) !important;
+  --text_secondary_02: var(--ll-on-glass-2) !important;
+  --text_tertiary: var(--ll-on-glass-2) !important;
   --text_link: var(--ll-brand) !important;
   --text_black: var(--ll-on-glass) !important;
   --text_white: var(--ll-on-brand) !important;
   --text_allwhite_primary: var(--ll-on-brand) !important;
   --icon_primary: var(--ll-on-glass) !important;
+  --icon_black: var(--ll-on-glass) !important;
   --icon_secondary: var(--ll-on-glass-2) !important;
-  --icon_tertiary: var(--ll-on-glass-3) !important;
+  --icon_secondary_01: var(--ll-on-glass-2) !important;
+  --icon_secondary_02: var(--ll-on-glass-2) !important;
+  --icon_tertiary: var(--ll-on-glass-2) !important;
   --icon_brand: var(--ll-brand) !important;
   --icon_white: var(--ll-on-brand) !important;
+  --tag_gray_text: var(--ll-on-glass-2) !important;
+  --tag_gray_bg: rgba(var(--ll-on-glass-rgb), .12) !important;
+}
+${SCOPE},
+${SCOPE} .contact-mini-profile,
+${SCOPE} .buddy-profile,
+${SCOPE} .buddy-profile .q-button {
   --brand_standard: var(--ll-brand) !important;
   --brand_text: var(--ll-brand) !important;
   --on_brand_primary: var(--ll-on-brand) !important;
@@ -42,6 +57,7 @@ ${SCOPE} {
   --button-secondary-default: rgba(var(--ll-on-glass-rgb), .1) !important;
   --button-secondary-hover: rgba(var(--ll-on-glass-rgb), .16) !important;
   --button-secondary-pressed: rgba(var(--ll-on-glass-rgb), .22) !important;
+  --button-secondary-disable: rgba(var(--ll-on-glass-rgb), .05) !important;
   --border_primary: var(--ll-stroke-2) !important;
   --border_standard: var(--ll-stroke-2) !important;
   --border_secondary: var(--ll-stroke-2) !important;
@@ -51,15 +67,17 @@ ${SCOPE} {
   --bg_bottom_standard: transparent !important;
   --bg_middle_standard: transparent !important;
   --bg_top_standard: transparent !important;
+}
+${SCOPE} {
   color: var(--ll-on-glass) !important;
   background: var(--ll-popup-bg) !important;
   border-color: var(--ll-stroke-2) !important;
 }
 ${SCOPE} .contact-mini-profile {
   color: var(--ll-on-glass) !important;
-  background: rgba(var(--ll-acrylic), var(--ll-material-opacity, .85)) !important;
-  backdrop-filter: var(--ll-material-blur, none) !important;
-  -webkit-backdrop-filter: var(--ll-material-blur, none) !important;
+  background: rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity, .85))) !important;
+  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur, none)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur, none)) !important;
   border-color: var(--ll-stroke-2) !important;
 }
 ${SCOPE} .contact-mini-profile .buddy-profile {
@@ -67,21 +85,31 @@ ${SCOPE} .contact-mini-profile .buddy-profile {
   background: transparent !important;
   border-color: var(--ll-stroke-2) !important;
 }
-${SCOPE} .q-button--primary {
+${SCOPE} .buddy-profile .q-button--primary {
   color: var(--ll-on-brand) !important;
   background: var(--ll-brand) !important;
   border-color: transparent !important;
 }
-${SCOPE} .q-button--primary:hover:not(:disabled):not(.q-button--disabled) {
+${SCOPE} .buddy-profile .q-button--primary:hover:not(:disabled):not(.q-button--disabled) {
   background: var(--ll-brand-hover) !important;
 }
-${SCOPE} .q-button--primary:active:not(:disabled):not(.q-button--disabled) {
+${SCOPE} .buddy-profile .q-button--primary:active:not(:disabled):not(.q-button--disabled) {
   background: var(--ll-brand-pressed) !important;
 }
-${SCOPE} .q-button--primary:is(:disabled, .q-button--disabled) {
+${SCOPE} .buddy-profile .q-button--primary:is(:disabled, .q-button--disabled) {
   background: rgba(var(--ll-brand-rgb), .32) !important;
 }
-${SCOPE} .q-button--primary :is(span, .q-svg-icon) {
+${SCOPE} .buddy-profile .q-button--primary,
+${SCOPE} .buddy-profile .q-button--primary :where(*) {
+  --icon_primary: var(--ll-on-brand) !important;
+  --icon_secondary: var(--ll-on-brand) !important;
+  --text_primary: var(--ll-on-brand) !important;
+}
+${SCOPE} .buddy-profile .q-button:not(.q-button--primary) {
+  color: var(--ll-on-glass) !important;
+}
+${SCOPE} .buddy-profile .q-button--primary :is(span, .q-svg-icon),
+${SCOPE} .buddy-profile .q-button :is(span, .q-svg-icon) {
   color: inherit !important;
 }
 `;
