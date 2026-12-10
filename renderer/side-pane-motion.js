@@ -372,7 +372,6 @@
     if (round && event.target.closest?.('.chat-input-area')) { abort(); return; }
     const item = event.target.closest?.('.recent-contact-item');
     if (event.button !== 0 || !item || item.closest('.viewport-list__measure')) return;
-    if (item.querySelector(':scope > .liuli-pin-heading') && event.clientY - item.getBoundingClientRect().top <= 28) return;
     abort();
     if (item.classList.contains('recent-contact-item--selected')) return;
     if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || document.hidden || preference.matches) return;

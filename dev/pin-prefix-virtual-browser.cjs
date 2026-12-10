@@ -1,12 +1,12 @@
 'use strict';
 // Captured QQ uniform-list contract: itemHeight=64, buffer=5, 24 rendered rows.
-// This verifies the expanded header prefix against geometry, not QQ frame rate.
+// QQ owns row sizing, scrolling and the fold control.
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.argv[2] || 'playwright');
 const root = path.resolve(__dirname, '..');
-const output = path.resolve(process.argv[4] || path.join(root, '../../output/playwright/scroll-flash-repair-20261113/pin-prefix/virtual'));
+const output = path.resolve(process.argv[4] || path.join(root, 'out/pins-final/virtual'));
 const css = ['layout.css', 'lists.css', 'pin-groups.css'].map(file => fs.readFileSync(path.join(root, 'assets', file), 'utf8')).join('\n');
 const source = fs.readFileSync(path.join(root, 'renderer/pin-groups.js'), 'utf8');
 const geometry = `
@@ -21,7 +21,7 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
 (async () => {
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
-  const report = { scope: 'Expanded pin-prefix geometry using captured native 64px stride. Collapsed native range reconciliation remains a separate limitation.', samples: [], passed: false };
+  const report = { scope: 'Native 64px stride through virtualized pin ranges, recycling and cleanup.', samples: [], passed: false };
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 650 } });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +37,6 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
         document.querySelector('#top').style.height=from*64+'px';
         inner.replaceChildren(...Array.from({length:size},(_,i)=>window.nativeRows.get(from+i)));
         document.querySelector('#bottom').style.height=(total-from-size)*64+'px';
-        if(window.__liuliPinGroups)window.__liuliPinGroups.apply(window.options);
         scroller.scrollTop=scrollTop;
       };window.renderRange(0,0);
       window.readGeometry=()=>{
@@ -48,6 +47,7 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
           firstOffset:rects[0].top-scroller.getBoundingClientRect().top+scroller.scrollTop,
           strides:rects.slice(1).map((rect,i)=>rect.top-rects[i].top),heights:rects.map(rect=>rect.height),
           selectedTop:inner.querySelector('[data-contact-id="16"]')?.getBoundingClientRect().top,
+          recycledMarks:[...nativeRows.values()].filter(node=>!node.isConnected && node.hasAttribute('data-liuli-pin')).length,
           header:root.querySelector('.liuli-pin-heading')?.getBoundingClientRect().toJSON(),
           surface:root.querySelector('.liuli-pin-surface')?.getBoundingClientRect().toJSON(),
           identities:rows.every(node=>window.nativeRows.get(Number(node.dataset.contactId))===node),configWrites:window.configWrites};
@@ -58,22 +58,25 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
     for (const width of [220, 280, 380]) {
       await page.locator('.recent-contact').evaluate((node, width) => node.style.setProperty('width', width + 'px', 'important'), width);
       const samples = [];
-      for (const [from, top] of [[0, 0], [0, 1024], [1, 1024], [10, 1024], [12, 1024], [40, 3612], [0, 0]]) {
+      for (const [from, top] of [[0, 0], [0, 1024], [1, 1024], [10, 1024], [12, 1024], [40, 3584], [0, 0]]) {
         await page.evaluate(([from, top]) => window.renderRange(from, top), [from, top]);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const sample = await page.evaluate(() => window.readGeometry());
         report.samples.push({ width, from, requestedTop: top, ...sample }); samples.push(sample);
         assert.equal(sample.itemHeight, 64, 'Hidden native measurement changed');
-        assert.equal(sample.prefix, '1', 'Prefix disappeared after the first pin left the render range');
-        assert.equal(sample.padding, 28);
+        assert.equal(sample.prefix, null);
+        assert.equal(sample.header, undefined);
+        assert.equal(sample.recycledMarks, 0);
+        assert.equal(sample.padding, 0);
         assert(sample.heights.every(height => height === 64), 'The header inflated a virtual row');
         assert(sample.strides.every(stride => Math.abs(stride - 64) < .01), 'Rendered rows diverge from native stride');
-        assert(Math.abs(sample.firstOffset - (28 + from * 64)) < .01, 'Header offset depends on the rendered range');
+        assert(Math.abs(sample.firstOffset - (from * 64)) < .01, 'Header offset depends on the rendered range');
         assert.equal(sample.scrollTop, top, 'Bottom scrolling no longer reaches its requested coordinate');
-        assert.equal(sample.scrollHeight, 64 * 64 + 28);
+        assert.equal(sample.scrollHeight, 64 * 64);
         assert(sample.identities, 'Theme replaced a native row');
         assert.equal(sample.configWrites, 0, 'Scrolling wrote the collapse preference');
-        if (top === 0) { assert.equal(sample.header.y, 0); assert.equal(sample.header.height, 28); assert.equal(sample.surface.y, 0); assert.equal(sample.surface.height, 156); }
+        if (top === 0) { assert.equal(sample.surface.y, 0); assert.equal(sample.surface.height, 128); }
+        if (from >= 2) assert.equal(sample.surface, undefined);
       }
       for (const sample of samples.slice(2, 5)) assert.equal(sample.selectedTop, samples[1].selectedTop, 'Same contact moved when only the buffer range changed');
       const bottom = samples[5]; assert.equal(bottom.scrollTop + bottom.clientHeight, bottom.scrollHeight, 'Cannot reach the final conversation');
@@ -84,9 +87,7 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
     });
     assert.deepEqual(await page.evaluate(() => window.nativeClicks), [0, 0, 0], 'Normal first-row clicks were captured as the header');
     for (const method of ['clear', 'dispose']) {
-      await page.evaluate(() => { window.options.collapsed=false;window.__liuliPinGroups.apply(window.options);window.options.collapsed=true;window.__liuliPinGroups.apply(window.options); });
-      await page.waitForTimeout(40);
-      assert.equal(await page.locator('[data-liuli-pin-motion]').count(), 1);
+      await page.evaluate(() => window.__liuliPinGroups.apply(window.options));
       const cleared = await page.evaluate(method => {
         window.__liuliPinGroups[method]();
         const root=document.querySelector('.recent-contact'),rows=[...document.querySelector('.viewport-list__inner').children];

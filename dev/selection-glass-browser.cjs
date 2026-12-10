@@ -221,30 +221,38 @@ let browser;
   assert.equal(cleanup.bodyAttr, undefined, 'dispose 应清掉 body 标记');
   report.cases.push({ name: '隐藏与 dispose', result: cleanup });
 
-  // 置顶组收起时选中的置顶行是隐藏的：药丸必须跟着藏起来，展开后恢复
-  const collapsed = await page.evaluate(async () => {
-    const frame = () => new Promise(r => requestAnimationFrame(r));
+  const variants = await page.evaluate(async () => {
+    const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const host = document.querySelector('.recent-contact');
-    const rows = [...host.querySelectorAll('.recent-contact-item')];
-    rows[2].classList.add('recent-contact-item--selected');
-    rows[2].setAttribute('data-liuli-pin', 'single');
+    const inner = host.querySelector('.viewport-list__inner');
+    const row = inner.children[2];
+    row.classList.add('recent-contact-item--selected');
     window.__liuliSelectionGlass.apply({ enabled: true });
-    for (let i = 0; i < 3; i++) await frame();
-    const pill = host.querySelector(':scope > .liuli-sel-glass');
-    const before = pill.style.display;
-    host.setAttribute('data-liuli-pin-collapsed', '1');
-    for (let i = 0; i < 4; i++) await frame();
-    await new Promise(r => setTimeout(r, 420));
-    const during = pill.style.display;
-    host.removeAttribute('data-liuli-pin-collapsed');
-    for (let i = 0; i < 4; i++) await frame();
-    await new Promise(r => setTimeout(r, 420));
-    return { before, during, after: pill.style.display };
+    await settle();
+    const pill = host.querySelector('.liuli-sel-glass');
+    inner.hidden = true;
+    await settle();
+    const hidden = [pill.style.display, row.hasAttribute('data-liuli-sel-row')];
+    inner.hidden = false;
+    await settle();
+    const restored = pill.style.display;
+    const measure = document.createElement('div');
+    measure.className = 'viewport-list__measure';
+    measure.style.position = 'fixed';
+    const copy = row.cloneNode(true);
+    copy.removeAttribute('data-liuli-sel-row');
+    measure.append(copy);
+    inner.before(measure);
+    inner.className = 'fixture-list';
+    row.classList.remove('recent-contact-item--selected');
+    row.setAttribute('aria-selected', 'true');
+    await settle();
+    const aligned = Math.abs(pill.getBoundingClientRect().top - row.getBoundingClientRect().top) < 1;
+    return { hidden, restored, aligned, marked: [row.hasAttribute('data-liuli-sel-row'), copy.hasAttribute('data-liuli-sel-row')] };
   });
-  assert.notEqual(collapsed.before, 'none', '收起前药丸应可见');
-  assert.equal(collapsed.during, 'none', '置顶组收起时药丸应隐藏');
-  assert.notEqual(collapsed.after, 'none', '展开后药丸应恢复');
-  report.cases.push({ name: '置顶收起时隐藏', result: collapsed });
+  assert.deepEqual(variants, { hidden: ['none', false], restored: '', aligned: true, marked: [true, false] });
+  assert.deepEqual(errors, []);
+  report.cases.push({ name: '宿主隐藏与列表结构变体', result: variants });
 
   // 减少动效：切换时直接到位，不走弹簧
   const calm = await browser.newContext({ viewport: { width: 400, height: 660 }, reducedMotion: 'reduce' });

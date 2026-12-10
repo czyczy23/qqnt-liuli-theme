@@ -1487,7 +1487,6 @@
     // 置顶会话分组（#55）
     pinGroup: true,
     pinColor: false,
-    pinCollapsed: false,
     hideImageNames: false,
     scrollTime: false,
     hideEmptyLogo: true,
@@ -1532,6 +1531,7 @@
   const DIM_FALLBACK = 0.18;
   function llNormalizeSettings(raw) {
     const cfg = Object.assign({}, DEFAULT_SETTINGS, raw || {});
+    delete cfg.pinCollapsed;
     cfg.chatStyle = ['tg', 'classic', 'tim'].includes(cfg.chatStyle) ? cfg.chatStyle : 'tg';
     cfg.avatarPosition = cfg.avatarPosition === 'top' ? 'top' : 'bottom';
     cfg.scrollTime = cfg.scrollTime === true;
@@ -1587,8 +1587,7 @@
     }
   }
   /* 置顶会话分组（#55）：DOM 标记全部交给 renderer/pin-groups.js，
-   * 这里只做三件事——把设置翻译成 options、在设置变化时重新调用、
-   * 把「点了小标题」写回 pinCollapsed。
+   * 设置变化时刷新底板及强调色。
    * 只在主窗口生效：设置窗（#/setting）和独立聊天窗里没有会话列表，
    * 挂监听没有意义，还会和主窗口抢同一个 .recent-contact。 */
   function llApplyPinGroups() {
@@ -1602,18 +1601,9 @@
       const cfg = llNormalizeSettings(llModeCfg || {});
       api.apply({
         group: cfg.pinGroup !== false,
-        color: cfg.pinColor === true,
-        collapsed: cfg.pinCollapsed === true,
-        onToggleCollapsed: next => llSetPinCollapsed(next)
+        color: cfg.pinColor === true
       });
     } catch (e) {}
-  }
-  function llSetPinCollapsed(next) {
-    const cfg = llNormalizeSettings(llModeCfg || {});
-    cfg.pinCollapsed = !!next;
-    // 走 applySettings 而不是直接 saveSettings：它会同步 llModeCfg、
-    // 写 localStorage（广播给设置窗）并重新 apply，一处收口。
-    applySettings(cfg, true);
   }
   async function llResetAll() {
     try {
@@ -1907,26 +1897,12 @@
       }
     }, 60);
   }
-  /* 选中会话的玻璃药丸：哪个窗口里有会话列表，就在哪个窗口生效——
-   * 主窗口有，拖出来的独立聊天窗（#/chat，scope=aux）也有；设置窗 / 迷你窗没有列表。
-   * 门槛看 DOM 不看 scope：判到列表容器 + 已渲染的行就启用。
-   * 选中行与几何不在这里卡（启动瞬间可能还没有选中态，卡死会让药丸永远不出现），
-   * 交给 selection-glass 的 measure() 兜底：找不到行就返回 false，不会硬造药丸。
-   * 跟着液态玻璃总开关走，不单独加设置项。 */
-  function llSelectionGlassWanted() {
-    try {
-      const list = document.querySelector('.recent-contact');
-      if (!list) return false;
-      return !!list.querySelector('.recent-contact-item');
-    } catch (e) {
-      return false;
-    }
-  }
+  // 虚拟行可以晚于侧栏挂载。容器一出现就观察，等可见选中行有尺寸后再接管底色。
   function llApplySelectionGlass() {
     const api = window.__liuliSelectionGlass;
     if (!api || !document.body) return;
     try {
-      const on = llModeCfg.liquidGlass !== false && llSelectionGlassWanted();
+      const on = llModeCfg.liquidGlass !== false && !!document.querySelector('.recent-contact');
       api.apply({ enabled: on });
     } catch (e) {}
   }
@@ -4192,10 +4168,6 @@
           if (!t || typeof t.closest !== 'function') return;
           const item = t.closest('.recent-contact-item');
           if (!item) return;
-          // 分组标题只折叠列表，不应触发当前聊天的退出动画。
-          const pinHeading = t.closest('.liuli-pin-heading');
-          const pinY = e.clientY - item.getBoundingClientRect().top;
-          if (pinHeading || (item.querySelector(':scope > .liuli-pin-heading') && pinY >= -28 && pinY < 0)) return;
           if (item.closest('.viewport-list__measure')) return;
           if (item.classList.contains('recent-contact-item--selected')) return;
           swStart();
@@ -4288,7 +4260,7 @@
     // zero mismatches over 281 live elements.
     const themeUiIds = new Set(['liuli-settings-dialog', 'liuli-settings-entry', 'liuli-input-overlay', 'liuli-toast',
       'liuli-scroll-time', 'liuli-nav-handle', 'liuli-ctl-shield', 'liuli-video-layer']);
-    const themeUiClasses = ['liuli-top-hint', 'liuli-pin-heading', 'liuli-pin-surface', 'liuli-pane-transition', 'liuli-pane-prepared'];
+    const themeUiClasses = ['liuli-top-hint', 'liuli-pin-surface', 'liuli-pane-transition', 'liuli-pane-prepared'];
     const structure =
       '#app, .global-container, .window-title-bar, .window-control-area, .chat-input-area, .msg-input, .chat-msg-area, .recent-contact, .container-sidebar';
     const shellSelector = '.global-container, .chat-input-area';
@@ -7859,14 +7831,7 @@
         button.dataset.settingValue = String(i === 0);
       });
     }
-    settingSwitch('置顶会话单独成组', 'pinGroup', settings.pinGroup !== false, function (on) {
-      if (!on) settings.pinCollapsed = false;
-      persist('pinGroup', on);
-    });
-    const hint = document.createElement('div');
-    hint.className = 'liuli-field__hint';
-    hint.textContent = '列表顶部显示「置顶 · N」小标题，点小标题可以折叠';
-    host.appendChild(hint);
+    settingSwitch('置顶会话单独成组', 'pinGroup', settings.pinGroup !== false);
     const strengthField = document.createElement('div');
     strengthField.className = 'liuli-field';
     const strengthRow = document.createElement('div');

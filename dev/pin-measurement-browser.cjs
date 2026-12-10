@@ -1,13 +1,11 @@
 'use strict';
-// Exact before/after geometry and synchronous getter-count comparisons. Does
-// not infer placeholder geometry from inline CSS or connect to a running QQ.
+// Real placeholder geometry and per-refresh synchronous getter budgets.
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.argv[2] || 'playwright');
 const root = path.resolve(__dirname, '..');
-const output = path.resolve(process.argv[4] || path.join(root, '../../output/playwright/invisible-overhead-fix-20261114/pin-measurement'));
-const before = fs.readFileSync(process.argv[5] || path.join(root, '../../output/playwright/invisible-overhead-fix-20261114/before/renderer/pin-groups.js'), 'utf8');
+const output = path.resolve(process.argv[4] || path.join(root, 'out/pins-final/measurement'));
 const after = fs.readFileSync(path.join(root, 'renderer/pin-groups.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'assets/pin-groups.css'), 'utf8');
 const row = (id, pin = true) => `<div class="recent-contact-item${pin ? ' recent-contact-item--top' : ''}" data-contact-id="${id}"><span class="item__avatar"></span><span class="item__content">Contact ${id}</span><span class="secondary-info">12:34</span></div>`;
@@ -38,8 +36,6 @@ async function capture(browser, source) {
   await action('pins-only-unknown-tail',()=>{document.querySelector('[data-contact-id=c]').remove();window.applyPins();});
   await action('pins-only-complete-tail',()=>{document.querySelector('#bottom').style.height='0px';window.applyPins();});
   await action('duplicate-conversation',()=>{const inner=document.querySelector('.viewport-list__inner');inner.append(inner.firstElementChild.cloneNode(true));window.applyPins();});
-  await action('collapse',()=>{window.pinOptions.collapsed=true;window.applyPins();});
-  await action('expand',()=>{window.pinOptions.collapsed=false;window.applyPins();});
   // These cases deliberately invalidate any unverified inline-height shortcut.
   await action('css-min-height',()=>{const top=document.querySelector('#top');top.style.height='0px';top.style.minHeight='20px';window.applyPins();});
   await action('ancestor-transform',()=>{document.querySelector('#top').style.minHeight='';document.querySelector('#top').style.height='0.75px';document.querySelector('.recent-contact').style.transform='scaleY(2)';window.applyPins();});
@@ -52,31 +48,46 @@ async function capture(browser, source) {
   await page.evaluate(()=>window.__liuliPinGroups.dispose());await page.setContent(fixture);await page.addScriptTag({content:source});
   await page.evaluate(()=>{document.querySelector('[data-contact-id=b]').remove();document.querySelector('[data-contact-id=c]').remove();document.querySelector('#bottom').style.height='0px';window.__liuliPinGroups.apply({group:true,color:true,collapsed:false});});await settle(page);
   const counts=await page.evaluate(async()=>{
-    const original=Element.prototype.getBoundingClientRect,nativeAppend=Node.prototype.appendChild,reads=[],events=[];
+    const original=Element.prototype.getBoundingClientRect,nativeInsert=Node.prototype.insertBefore,reads=[],events=[];
     Element.prototype.getBoundingClientRect=function(...args){const label=this.id||this.dataset.contactId||this.className;reads.push(label);events.push('read:'+label);return original.apply(this,args);};
-    Node.prototype.appendChild=function(node){if(node.classList?.contains('liuli-pin-surface'))events.push('append:surface');return nativeAppend.call(this,node);};
+    Node.prototype.insertBefore=function(node,next){if(node.classList?.contains('liuli-pin-surface'))events.push('insert:surface');return nativeInsert.call(this,node,next);};
     try {
       window.__liuliPinGroups.apply({group:true,color:true,collapsed:false});const repeatedApply=reads.splice(0);events.length=0;
       document.querySelector('#top').style.height='128px';document.querySelector('.q-scroll-view').dispatchEvent(new Event('scroll'));
       await new Promise(resolve=>requestAnimationFrame(resolve));const boundaryScroll=reads.splice(0);events.length=0;
       document.querySelector('.liuli-pin-surface')?.remove();window.__liuliPinGroups.apply({group:true,color:true,collapsed:false});const creationOrder=events.slice();
       return {repeatedApply,boundaryScroll,creationOrder};
-    } finally {Element.prototype.getBoundingClientRect=original;Node.prototype.appendChild=nativeAppend;}
+    } finally {Element.prototype.getBoundingClientRect=original;Node.prototype.insertBefore=nativeInsert;}
   });
   assert.deepEqual(errors,[]);await page.close();return {snapshots,counts};
 }
 (async()=>{
   fs.mkdirSync(output,{recursive:true});const browser=await chromium.launch({headless:true,...(process.argv[3]?{executablePath:process.argv[3]}:{})});
-  const report={scope:'Isolated exact before/after pin geometry and per-refresh DOM getter counts; no live QQ or FPS claim',passed:false};
+  const report={scope:'Isolated native placeholder geometry, row boundaries and per-refresh DOM getter counts.',passed:false};
   try {
-    report.before=await capture(browser,before);report.after=await capture(browser,after);
-    assert.deepEqual(report.after.snapshots,report.before.snapshots,'Stable/first-refresh pin geometry, counts, radii or collapse behavior changed');
+    report.after = await capture(browser, after);
+    const roles = {
+      initial: ['first', 'last', null], 'resize-220': ['first', 'last', null], 'resize-380': ['first', 'last', null],
+      'native-top-0.5': ['first', 'last', null], 'native-top-1': ['mid', 'last', null],
+      'native-top-128': ['mid', 'last', null], 'native-top-0': ['first', 'last', null],
+      'pins-only-unknown-tail': ['first', 'mid'], 'pins-only-complete-tail': ['first', 'last'],
+      'duplicate-conversation': ['first', 'mid', 'last'], 'css-min-height': ['mid', 'mid', 'last'],
+      'ancestor-transform': ['mid', 'mid', 'last'], 'hidden-placeholder': ['first', 'mid', 'last'],
+      'unknown-placeholder-class': ['mid', 'mid', 'last'], 'replace-inner': ['single'],
+      'replace-root': ['single'], 'unpin-last': [null]
+    };
+    for (const { name, value } of report.after.snapshots) {
+      assert.deepEqual(value.rows.map(row => row.pin), roles[name], name);
+      assert.equal(value.prefix, null);
+      assert.equal(value.collapsed, null);
+      assert(value.rows.every(row => row.heading === null && row.count === null));
+      if (name.startsWith('resize-')) assert.equal(value.surface[2], value.rows[0].rect[2]);
+      if (name === 'unpin-last') assert.equal(value.surface, null);
+    }
     const count=(values,label)=>values.filter(value=>value===label).length;
-    assert.equal(count(report.before.counts.boundaryScroll,'top'),2,'Negative control did not reread the top placeholder');
     assert.equal(count(report.after.counts.boundaryScroll,'top'),1,'Boundary refresh reread the same top placeholder');
-    assert.equal(count(report.before.counts.repeatedApply,'a'),2,'Negative control did not double-read the single row');
     assert.equal(count(report.after.counts.repeatedApply,'a'),1,'Single-row surface read its row twice');
-    const order=report.after.counts.creationOrder,append=order.indexOf('append:surface');
+    const order=report.after.counts.creationOrder,append=order.indexOf('insert:surface');
     assert(append>=0&&order.slice(append+1).every(event=>!event.startsWith('read:')),'A new surface was inserted before geometry reads finished');
     report.passed=true;
   } catch(error){report.error=error.stack;process.exitCode=1;}

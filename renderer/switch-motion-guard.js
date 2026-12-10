@@ -27,7 +27,6 @@
     const item = event.target.closest?.('.recent-contact-item');
     if (event.button !== 0 || !item || item.closest('.viewport-list__measure') ||
       item.classList.contains('recent-contact-item--selected')) return;
-    if (item.querySelector(':scope > .liuli-pin-heading') && event.clientY - item.getBoundingClientRect().top <= 28) return;
     clear();
     const area = document.querySelector('.chat-msg-area');
     pending = { title: title(), peer: peerKey(area), area };

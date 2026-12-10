@@ -23,8 +23,10 @@
   const previous = window.__liuliSelectionGlass;
   if (previous?.dispose) previous.dispose();
 
-  const SELECTED =
-    '.recent-contact-item--selected, .recent-contact-item.active, .recent-contact-item--active';
+  const ROW = '.recent-contact-item';
+  const MEASURE = '.viewport-list__measure';
+  const SELECTED = '.recent-contact-item--selected, .recent-contact-item--active, ' +
+    '.recent-contact-item:is(.active, [aria-selected="true"])';
   const RADIUS = 12;
   const RESPONSE = 0.42; // 弹簧周期，秒
   const DAMPING = 0.6; // 阻尼比：0.6 约 9% 过冲，够 Q 弹又不会来回晃
@@ -36,7 +38,6 @@
 
   let enabled = false;
   let root = null; // .recent-contact
-  let inner = null; // .viewport-list__inner
   let scroller = null; // .q-scroll-view
   let pill = null;
   let rim = null;
@@ -45,11 +46,10 @@
   let syncFrameAt = 0;
   let stepFrame = 0;
   let settleTimer = 0;
-  let pinTimer = 0;
   let lastScrollAt = -1e9;
-  let lastFrameAt = 0;
   let geom = null;
   let currentId = null;
+  let paintedRow = null;
   let pillShown = false;
   let rimHandle = null;
   let rimKey = '';
@@ -71,23 +71,22 @@
   }
 
   function selectedRow() {
-    return inner ? inner.querySelector(SELECTED) : null;
+    // Native folding may leave both a hidden pinned list and a visible list in the sidebar.
+    for (const row of root.querySelectorAll(SELECTED)) {
+      if (!row.closest(MEASURE) && row.checkVisibility({ visibilityProperty: true })) return row;
+    }
+    return null;
+  }
+
+  function markRow(row) {
+    if (row === paintedRow) return;
+    paintedRow?.removeAttribute('data-liuli-sel-row');
+    paintedRow = row;
+    paintedRow?.setAttribute('data-liuli-sel-row', '1');
   }
 
   function rowId(row) {
-    return row ? row.getAttribute('data-contact-id') || row : null;
-  }
-
-  // 置顶组收起时置顶行是隐藏的（保留 64px 占位），定位期间列表还在跳：
-  // 这两种情况下选中行本身看不见，药丸不能孤零零露在空白里。
-  function rowHidden(row) {
-    if (!row || !root) return false;
-    if (root.hasAttribute('data-liuli-pin-seeking')) return true;
-    return (
-      root.getAttribute('data-liuli-pin-collapsed') === '1' &&
-      !root.hasAttribute('data-liuli-pin-motion') &&
-      row.hasAttribute('data-liuli-pin')
-    );
+    return row.getAttribute('data-contact-id') || row;
   }
 
   function scrolling() {
@@ -100,9 +99,7 @@
     return geom.top - delta;
   }
 
-  function measure() {
-    const row = selectedRow();
-    if (!row || !root || !root.isConnected) return false;
+  function measure(row) {
     const hostRect = root.getBoundingClientRect();
     const rowRect = row.getBoundingClientRect();
     const vpRect = (scroller || root).getBoundingClientRect();
@@ -122,9 +119,11 @@
   function ensurePill() {
     if (!root) return;
     if (!pill || !pill.isConnected || pill.parentElement !== root) {
+      pill?.remove();
       pill = document.createElement('div');
       pill.className = 'liuli-sel-glass';
       pill.setAttribute('aria-hidden', 'true');
+      pill.style.display = 'none';
       rim = document.createElement('div');
       rim.className = 'liuli-sel-glass__rim';
       pill.appendChild(rim);
@@ -327,6 +326,8 @@
   }
 
   function hide() {
+    markRow(null);
+    setActive(false);
     stopMotion(false);
     geom = null;
     currentId = null;
@@ -343,6 +344,7 @@
       rimHandle = null;
       rimKey = '';
     }
+    rim?.style.removeProperty('background-image');
   }
 
   // 动画在合成器上跑，这里每帧只做两件不写 DOM 的事：采样给 state() 用、
@@ -417,67 +419,35 @@
     if (enabled) scheduleSync();
   }
 
-  // 置顶折叠/展开的过渡结束后再量一次几何
-  function schedulePinSettle() {
-    if (pinTimer) clearTimeout(pinTimer);
-    pinTimer = setTimeout(() => {
-      pinTimer = 0;
-      if (enabled) sync();
-    }, 320);
-  }
-
   function bind() {
     if (!root || observer) return;
     observer = new MutationObserver(records => {
       if (!enabled) return;
-      for (const record of records) {
-        if (record.type === 'childList') {
-          scheduleSync();
-          return;
+      const ownNode = node => node.nodeType === 1 &&
+        node.matches('.liuli-sel-glass, .liuli-glass-highlight, .liuli-glass-depth');
+      for (const { type, target, attributeName, addedNodes, removedNodes } of records) {
+        if (type === 'childList') {
+          if (![...addedNodes, ...removedNodes].some(node => !ownNode(node))) continue;
+        } else {
+          // Native filtering can hide an entire group or just the selected row.
+          // Ignore paint, avatar, and message-preview changes below a row.
+          if (ownNode(target) || target.closest('.liuli-sel-glass, .liuli-pin-surface')) continue;
+          if (attributeName === 'aria-selected' || attributeName === 'data-contact-id') {
+            if (!target.matches(ROW)) continue;
+          } else if (target.closest(ROW) && !target.matches(ROW)) continue;
+          else if (!target.matches(ROW) && target !== root &&
+            !target.contains(scroller) && !target.contains(paintedRow) && !target.querySelector(ROW) &&
+            !target.matches('.viewport-list, .viewport-list__inner, .viewport-list__placeholder')) continue;
         }
-        const target = record.target;
-        if (record.attributeName && record.attributeName.indexOf('data-liuli-pin') === 0) {
-          scheduleSync();
-          schedulePinSettle();
-          return;
-        }
-        if (record.attributeName === 'class') {
-          if (target.classList && target.classList.contains('recent-contact-item')) {
-            scheduleSync();
-            return;
-          }
-          continue;
-        }
-        if (record.attributeName === 'style') {
-          // 虚拟列表换位时会给行写 inline style，那不是几何变化
-          if (target.parentElement === inner) continue;
-          if (
-            target === root ||
-            target === scroller ||
-            (target.classList &&
-              (target.classList.contains('viewport-list') ||
-                target.classList.contains('viewport-list__inner') ||
-                target.classList.contains('viewport-list__placeholder')))
-          ) {
-            scheduleSync();
-            return;
-          }
-        }
+        scheduleSync();
+        return;
       }
     });
     observer.observe(root, {
       childList: true,
       subtree: true,
       attributes: true,
-      // 置顶折叠/展开会改行高并给 root 打标记：这些属性一变就要重新量，
-      // 动效结束后再补量一次（行高是 180ms 过渡完才稳定）。
-      attributeFilter: [
-        'class',
-        'style',
-        'data-liuli-pin-collapsed',
-        'data-liuli-pin-motion',
-        'data-liuli-pin-seeking'
-      ]
+      attributeFilter: ['class', 'style', 'hidden', 'aria-selected', 'data-contact-id']
     });
     window.addEventListener('resize', onResize);
     document.addEventListener('visibilitychange', onVisibility);
@@ -492,52 +462,48 @@
     window.removeEventListener('resize', onResize);
     document.removeEventListener('visibilitychange', onVisibility);
     scroller = null;
-    inner = null;
   }
 
   function resolve() {
     const nextRoot = document.querySelector('.recent-contact');
     if (nextRoot !== root) {
+      hide();
+      pill?.remove();
+      pill = rim = null;
       unbind();
       root = nextRoot;
       if (root) bind();
     }
-    if (!root) return;
-    const nextInner = root.querySelector('.viewport-list__inner');
-    if (nextInner !== inner) inner = nextInner;
-    const nextScroller = root.querySelector('.q-scroll-view') || root;
-    if (nextScroller !== scroller) {
-      if (scroller) scroller.removeEventListener('scroll', onScroll);
-      scroller = nextScroller;
-      if (scroller) scroller.addEventListener('scroll', onScroll, { passive: true });
-    }
+  }
+
+  function bindScroller(row) {
+    const next = row?.closest('.q-scroll-view') || (row && root);
+    if (next === scroller) return;
+    scroller?.removeEventListener('scroll', onScroll);
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = 0;
+    lastScrollAt = -1e9;
+    scroller = next;
+    scroller?.addEventListener('scroll', onScroll, { passive: true });
   }
 
   function sync() {
     if (!enabled) return;
     resolve();
-    if (!root || !inner) {
-      hide();
-      return;
-    }
-    setActive(true);
-    ensurePill();
+    if (!root) return;
     const row = selectedRow();
-    if (!row || rowHidden(row)) {
+    bindScroller(row);
+    if (!row) {
       hide();
       return;
     }
     const id = rowId(row);
     const changed = id !== currentId;
     // 滚动中不量几何：位置靠 scrollTop 差值跟着走，停稳后再校一次
-    if (!changed && scrolling()) return;
-    // 置顶分组收起/展开是一段 180ms 的 transform 过渡（pin-groups.css），期间行位每帧都在变。
-    // 那一段不能当成「排序换位」逐帧追随，否则药丸会跟着动画飞；动效结束后由
-    // schedulePinSettle（320ms）统一校一次，再恢复正常跟随。
-    if (!changed && root.hasAttribute('data-liuli-pin-motion')) return;
+    if (row === paintedRow && !changed && scrolling()) return;
     const hadGeom = !!geom;
     const prevTop = geom ? geom.top : null;
-    if (!measure()) {
+    if (!measure(row)) {
       // 虚拟列表可能正把这一行回收/换掉：先等下一帧再量，别立刻把药丸摘掉
       if (measureRetry < 3) {
         measureRetry++;
@@ -549,6 +515,9 @@
       return;
     }
     measureRetry = 0;
+    ensurePill();
+    markRow(row);
+    setActive(true);
     // 选中项没变、但这一行在列表里换了位置（收到新消息被顶到最上面、整行元素被虚拟列表
     // 换掉、窗口缩放）：行是瞬移的，药丸也直接跟过去，不再弹一次。
     const moved = prevTop !== null && Math.abs(geom.top - prevTop) > 0.5;
@@ -589,10 +558,7 @@
       clearTimeout(settleTimer);
       settleTimer = 0;
     }
-    if (pinTimer) {
-      clearTimeout(pinTimer);
-      pinTimer = 0;
-    }
+    markRow(null);
     stopMotion(false);
     unbind();
     if (rimHandle) {

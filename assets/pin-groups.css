@@ -1,15 +1,12 @@
-/* 置顶分组：底板、独立标题、会话选中层分别绘制，避免首尾选中时被组圆角截断。 */
+/* 置顶分组：底板和会话选中层分别绘制，避免首尾选中时被组圆角截断。 */
 .recent-contact {
   --ll-pin-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16 9V4h1V2H7v2h1v5c0 1.7-1.3 3-3 3v2h6v7l1 1 1-1v-7h6v-2c-1.7 0-3-1.3-3-3z'/%3E%3C/svg%3E");
-  --ll-pin-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --ll-pin-surface: rgba(var(--ll-acrylic, 54, 42, 46), 0.28);
   --ll-pin-wash: rgba(var(--ll-brand-rgb, 255, 176, 202), 0.09);
-  --ll-pin-ink: var(--ll-on-glass-2, #d5c2c6);
 }
 body .recent-contact[data-liuli-pin-color='1'] {
   --ll-pin-surface: rgba(var(--ll-acrylic, 54, 42, 46), 0.34);
   --ll-pin-wash: rgba(var(--ll-brand-rgb, 255, 176, 202), 0.18);
-  --ll-pin-ink: var(--ll-on-glass, #ebe0e1);
 }
 /* 双伪元素都留给会话已有的选中/悬停机制；组底板使用行自身的背景。 */
 body .recent-contact .recent-contact-item[data-liuli-pin]:not(#ll):not(#ll):not(#ll) {
@@ -26,10 +23,6 @@ body .recent-contact .recent-contact-item[data-liuli-pin]:not(#ll):not(#ll):not(
   pointer-events: none;
 }
 .recent-contact > .list-toggler { position: relative; z-index: 1; }
-/* A constant prefix belongs to the list, never to one virtualized row. */
-body .recent-contact[data-liuli-pin-prefix='1'] .viewport-list {
-  padding-top: 28px !important;
-}
 body .recent-contact .recent-contact-item[data-liuli-pin]:not(#ll):not(#ll):not(#ll)::after {
   content: none !important;
   display: none !important;
@@ -46,63 +39,21 @@ body .recent-contact .recent-contact-item[data-liuli-pin='single']:not(#ll):not(
 body .recent-contact .recent-contact-item[data-liuli-pin='single']:not(#ll):not(#ll):not(#ll) {
   border-radius: 12px !important;
 }
-/* 标题是单独元素，不再借用画选中态的 ::before；字号和颜色不继承选中会话的反色。 */
-body .recent-contact .liuli-pin-heading:not(#ll):not(#ll) {
-  position: absolute;
-  top: -28px;
-  left: 12px;
-  right: 12px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 0;
-  color: var(--ll-pin-ink) !important;
-  font-size: 12px !important;
-  line-height: 28px;
-  font-weight: 600;
-  letter-spacing: 0;
-  cursor: pointer;
-  user-select: none;
-  z-index: 2;
-}
-.liuli-pin-heading::after {
-  content: '';
-  width: 14px;
-  height: 14px;
-  margin-left: auto;
-  background: currentColor;
-  mask: var(--ll-pin-chevron) center / contain no-repeat;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.liuli-pin-heading:focus-visible {
-  outline: 2px solid var(--ll-brand, #ffb0ca);
-  outline-offset: -2px;
-  border-radius: 5px;
-}
-/* 普通行不画 ::before；选中行独占这一层，四角完整，并和组底板留出 4px。 */
-body .recent-contact .recent-contact-item[data-liuli-pin]:not(.recent-contact-item--selected):not(#ll):not(#ll):not(#ll)::before {
+/* 药丸未接管此行时，QQ 的选中 class 或 aria 状态都可独立绘制选中底。 */
+body .recent-contact .recent-contact-item[data-liuli-pin]:not(#ll):not(#ll):not(#ll)::before {
   content: none !important;
   display: none !important;
 }
-body .recent-contact .recent-contact-item[data-liuli-pin].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before {
+body .recent-contact .recent-contact-item[data-liuli-pin]:is(.recent-contact-item--selected, .recent-contact-item--active, .active, [aria-selected='true']):not(#ll):not(#ll):not(#ll)::before {
   content: '' !important;
   display: block !important;
+  position: absolute !important;
   inset: 2px 0 !important;
+  z-index: -1 !important;
   border-radius: 12px !important;
   background: var(--ll-selected, var(--ll-brand, #ffb0ca)) !important;
   box-shadow: none !important;
-}
-body .recent-contact .recent-contact-item[data-liuli-pin='first'].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before,
-body .recent-contact .recent-contact-item[data-liuli-pin='single'].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before {
-  top: 2px !important;
-}
-body .recent-contact .recent-contact-item[data-liuli-pin='last'].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before,
-body .recent-contact .recent-contact-item[data-liuli-pin='single'].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before {
-  bottom: 2px !important;
-}
-body .recent-contact .recent-contact-item[data-liuli-pin]:not(.recent-contact-item--selected):hover {
-  --ll-pin-wash: rgba(var(--ll-brand-rgb, 255, 176, 202), 0.14);
+  pointer-events: none !important;
 }
 /* 图钉在时间列左侧的保留带，不占用未读角标和免打扰图标位置。 */
 body .recent-contact .recent-contact-item[data-liuli-pin] .secondary-info {
@@ -120,24 +71,4 @@ body .recent-contact .recent-contact-item[data-liuli-pin] .secondary-info::after
   background-color: var(--ll-on-glass-3, #ae9ca0) !important;
   mask: var(--ll-pin-icon) center / contain no-repeat !important;
   pointer-events: none !important;
-}
-/* 收起：置顶行整体不可见，但保留 64px 占位。QQ 的等高虚拟列表按这个步长算窗口与
- * 占位，行一旦被压成 0 高，窗口和占位就会跟实际内容对不上（9.9.36 实测：列表乱跳、
- * 整屏只剩头像圆 + 两条灰条的骨架屏）。几何保持不变时虚拟列表不会重算，收起只是
- * 把置顶行藏起来，再由 pin-groups.js 把列表滚到分组之后、标题贴在分组边界上。 */
-body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item[data-liuli-pin] {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-/* 定位「置顶分组之后」的滚动位置时，虚拟列表会在几个位置之间来回跳，先把行藏起来。 */
-.recent-contact[data-liuli-pin-seeking] .viewport-list__inner,
-.recent-contact[data-liuli-pin-seeking] > .liuli-pin-surface {
-  visibility: hidden !important;
-}
-body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item[data-liuli-pin].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before {
-  display: none !important;
-}
-.recent-contact[data-liuli-pin-collapsed='1'] .liuli-pin-heading::after { transform: rotate(-90deg); }
-@media (prefers-reduced-motion: reduce) {
-  .liuli-pin-heading::after { transition: none; }
 }

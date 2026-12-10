@@ -56,32 +56,14 @@
 
 /* 药丸接管选中底：行自己的 primaryContainer 底色、3px 左指示条和卡片投影都关掉，
  * 文字颜色仍由 layout.css 的 --ll-on-primary-container 规则处理。 */
-body[data-liuli-sel-glass='1'] .recent-contact .recent-contact-item--selected,
-body[data-liuli-sel-glass='1'] .recent-contact .recent-contact-item.active,
-body[data-liuli-sel-glass='1'] .recent-contact .recent-contact-item--active {
+body .recent-contact [data-liuli-sel-row="1"]:not(#ll):not(#ll):not(#ll):not(#ll) {
   background-color: transparent !important;
   background-image: none !important;
   box-shadow: none !important;
 }
 
-/* 选中行的整块实色底并不在元素自身，而是画在行的 ::before 上：
- * lists.css 的 primaryContainer 底板 + 3px 左指示条，还有一条 :hover 版的渐变底。
- * 只清 background 清不掉它（上一版就漏在这里），直接把伪元素关掉——选中态只留药丸。 */
-/* 注意 :not(#ll) 要写四个：pin-groups.css 给置顶行另写了一条
- * `[data-liuli-pin].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before`
- * 把伪元素重新打开，三个 :not 的权重刚好吃掉只写两个的版本。 */
-body[data-liuli-sel-glass='1']
-  .recent-contact
-  .recent-contact-item.recent-contact-item--selected:not(#ll):not(#ll):not(#ll):not(#ll)::before,
-body[data-liuli-sel-glass='1']
-  .recent-contact
-  .recent-contact-item.recent-contact-item--selected:not(#ll):not(#ll):not(#ll):not(#ll):hover::before,
-body[data-liuli-sel-glass='1']
-  .recent-contact
-  .recent-contact-item.active:not(#ll):not(#ll):not(#ll):not(#ll)::before,
-body[data-liuli-sel-glass='1']
-  .recent-contact
-  .recent-contact-item--active:not(#ll):not(#ll):not(#ll):not(#ll)::before {
+/* 选中底和左侧指示条可能在 ::before，优先于置顶行的同一层。 */
+body .recent-contact [data-liuli-sel-row="1"]:not(#ll):not(#ll):not(#ll):not(#ll)::before {
   content: none !important;
   display: none !important;
   background: none !important;

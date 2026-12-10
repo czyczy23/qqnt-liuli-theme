@@ -53,27 +53,21 @@ async function exercisePins(browser, script, scales, baseline = false) {
         const parent = rect.call(host);
         const firstRole = first?.getAttribute('data-liuli-pin');
         const lastRole = pins.at(-1)?.getAttribute('data-liuli-pin');
-        const hasHeader = firstRole === 'first' || firstRole === 'single';
-        const collapsed = host.hasAttribute('data-liuli-pin-collapsed');
-        // 收起态的底板贴在第一条非置顶行上方（28 标题 + 8 底边），不再跟置顶组。
-        const plain = collapsed ? [...inner.children].find(row => !row.classList.contains('recent-contact-item--top')) : null;
-        const plainRect = plain ? rect.call(plain) : null;
-        const anchored = !!plainRect && plainRect.height > 0;
-        const baseRect = anchored ? plainRect : rows[0];
-        const firstTop = collapsed ? (anchored ? plainRect.top - 28 : viewport.top) : rows[0]?.top - (hasHeader ? 28 : 0);
-        const lastBottom = collapsed ? firstTop + 36 : rows.at(-1)?.bottom;
+        const firstTop = rows[0]?.top;
+        const lastBottom = rows.at(-1)?.bottom;
         const top = Math.max(firstTop, viewport.top);
         const bottom = Math.min(lastBottom, viewport.bottom);
-        const roundTop = collapsed ? true : hasHeader && firstTop >= viewport.top;
-        const roundBottom = collapsed ? true : (lastRole === 'last' || lastRole === 'single') && lastBottom <= viewport.bottom;
-        const geometry = ['left', 'top', 'width', 'height'].map(name => parseFloat(surface?.style[name]));
+        const roundTop = (firstRole === 'first' || firstRole === 'single') && firstTop >= viewport.top;
+        const roundBottom = (lastRole === 'last' || lastRole === 'single') && lastBottom <= viewport.bottom;
+        const painted = surface && rect.call(surface);
+        const geometry = painted && [painted.left - parent.left, painted.top - parent.top, painted.width, painted.height];
         const radius = surface && ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']
           .map(corner => parseFloat(surface.style[`border${corner}Radius`]));
         return {
           reads, visible: surface?.style.display === 'block', expectedVisible: bottom > top,
-          geometry, expectedGeometry: [baseRect?.left - parent.left, top - parent.top, baseRect?.width, bottom - top],
+          geometry, expectedGeometry: [rows[0]?.left - parent.left, top - parent.top, rows[0]?.width, bottom - top],
           radius, expectedRadius: [roundTop, roundTop, roundBottom, roundBottom].map(round => round ? 12 : 0),
-          firstRole, count: first?.getAttribute('data-liuli-pin-count')
+          firstRole, lastRole
         };
       };
       window.pinTest = {
@@ -95,7 +89,7 @@ async function exercisePins(browser, script, scales, baseline = false) {
       if (!sample.visible) return;
       assert.deepEqual(sample.radius, sample.expectedRadius, JSON.stringify(sample));
       for (const [i, actual] of sample.geometry.entries()) {
-        assert(Math.abs(actual - sample.expectedGeometry[i]) < 0.001, JSON.stringify(sample));
+        assert(Math.abs(actual - sample.expectedGeometry[i]) < 0.05, JSON.stringify(sample));
       }
     };
     const reads = [];
@@ -111,12 +105,6 @@ async function exercisePins(browser, script, scales, baseline = false) {
         await page.evaluate(change);
         const sample = await page.evaluate(async () => {
           await pinTest.settle();
-          // 收起时 pin-groups.js 会二分定位分组边界，期间带 data-liuli-pin-seeking。
-          const host = document.querySelector('.recent-contact');
-          for (let i = 0; i < 240 && host.hasAttribute('data-liuli-pin-seeking'); i++) {
-            await new Promise(resolve => requestAnimationFrame(resolve));
-          }
-          await pinTest.settle();
           return pinTest.state();
         });
         assert(sample.reads > 0, 'Geometry change did not invalidate the scroll anchor');
@@ -125,26 +113,34 @@ async function exercisePins(browser, script, scales, baseline = false) {
       };
       assert.equal((await changed(() => { document.querySelector('#top').style.height = '16px'; })).firstRole, 'mid');
       assert.equal((await changed(() => { document.querySelector('#top').style.height = '0'; })).firstRole, 'first');
-      assert.equal((await changed(() => { document.querySelector('[data-contact-id=b]').dataset.contactId = 'a'; })).count, '2');
-      assert.equal((await changed(() => { document.querySelector('[data-contact-id=c]').remove(); })).count, '1');
-      assert.equal((await changed(() => {
-        const row = document.querySelector('[data-contact-id=d]');
-        row.classList.add('recent-contact-item--top');
-      })).count, '2+');
+      assert.equal((await changed(() => { document.querySelector('[data-contact-id=c]').remove(); })).lastRole, 'last');
       await changed(() => { document.querySelector('.contact-top-bar').style.height = '53px'; });
-      await changed(() => window.__liuliPinGroups.apply({ collapsed: true }));
-      assertGeometry(await page.evaluate(() => pinTest.scroll(200)));
-      const backToTop = await page.evaluate(() => pinTest.scroll(0));
-      assertGeometry(backToTop);
-      // 收起态由守卫把 scrollTop 夹在「标题贴顶」的位置，重新量一次几何是必要的。
-      assert(backToTop.reads > 0, 'The collapsed scroll guard must re-measure the pinned boundary');
+      const native = await page.evaluate(async () => {
+        const root = document.querySelector('.recent-contact');
+        const scroller = root.querySelector('.q-scroll-view');
+        const pinned = [...root.querySelectorAll('.viewport-list__inner .recent-contact-item--top')];
+        const button = document.createElement('button');
+        button.textContent = '折叠置顶聊天';
+        button.onclick = () => pinned.forEach(row => { row.hidden = !row.hidden; });
+        root.append(button);
+        window.__liuliPinGroups.apply({ group: true, collapsed: true });
+        const before = pinned.every(row => !row.hidden);
+        button.click();
+        await pinTest.settle();
+        const hidden = pinned.every(row => row.hidden) && !root.querySelector('.liuli-pin-surface');
+        button.click();
+        await pinTest.settle();
+        const restored = pinned.every(row => !row.hidden) && !!root.querySelector('.liuli-pin-surface');
+        return { before, hidden, restored, scrollTop: scroller.scrollTop };
+      });
+      assert.deepEqual(native, { before: true, hidden: true, restored: true, scrollTop: 0 });
       await page.evaluate(() => document.querySelector('.liuli-pin-surface').remove());
       const repainted = await page.evaluate(() => pinTest.scroll(2));
       assert(repainted.reads > 0, 'A disconnected paint node must trigger exact measurement');
       assertGeometry(repainted);
       await changed(() => { document.querySelector('.recent-contact').style.transform = 'scaleY(1.5)'; });
       const transformed = await page.evaluate(() => pinTest.scroll(5));
-      assert(transformed.reads > 0, 'A scaled scroll axis must fall back to exact measurement');
+      assert.equal(transformed.reads, 0, 'Scrolling a scaled surface must reuse the measured axis scale');
       assertGeometry(transformed);
     }
     assert.deepEqual(errors, []);
