@@ -51,7 +51,9 @@
     // 行的两个伪元素。
     'pin-groups.css',
     // 液态玻璃（Backdrop 复刻）：排在最后，浮层材质规则才能盖过 layout.css。
-    'liquid-glass.css'
+    'liquid-glass.css',
+    // 选中会话的玻璃药丸：必须排在 liquid-glass.css 之后，才能关掉行自身的选中底。
+    'selection-glass.css'
   ];
   const STYLE_ID = 'liuli-dsh-theme';
   const WALLPAPER_STYLE_ID = 'liuli-wallpaper-style';
@@ -1306,6 +1308,7 @@
       delete b.dataset.llGlassTint;
     }
     llApplyGlass();
+    llApplySelectionGlass();
     syncBubbleWidth();
     if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
     window.__liuliVoiceLayout?.refresh();
@@ -1375,6 +1378,16 @@
         console.warn('[theme] liquid glass failed:', error && error.message);
       }
     }, 60);
+  }
+  /* 选中会话的玻璃药丸：只在主窗口生效（设置窗 / 独立聊天窗没有会话列表）。
+   * 跟着液态玻璃总开关走，不单独加设置项。 */
+  function llApplySelectionGlass() {
+    const api = window.__liuliSelectionGlass;
+    if (!api || !document.body) return;
+    try {
+      const on = document.body.dataset.liuliScope === 'main' && llModeCfg.liquidGlass !== false;
+      api.apply({ enabled: on });
+    } catch (e) {}
   }
   function llSyncSettingDependencies() {
     const style = llModeCfg.chatStyle;
@@ -4292,6 +4305,7 @@
           // 会话列表重建 / 切换账号后要把分组重新挂上；scope 不是 main 时
           // llApplyPinGroups 会自己 clear。
           llApplyPinGroups();
+          llApplySelectionGlass();
           pending.add('layout');
           pending.add('geometry');
         }

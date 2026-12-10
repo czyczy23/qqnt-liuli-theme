@@ -25,6 +25,8 @@ const SCRIPTS = [
   'renderer/name-shadow.js',
   // 液态玻璃引擎：必须排在 index.js 之前（index 启动时 applySettings 会调 window.LiuliGlass）。
   'renderer/liquid-glass.js',
+  // 选中会话的玻璃药丸：排在 liquid-glass.js 之后（要用它的高光贴图 API）。
+  'renderer/selection-glass.js',
   'renderer/index.js'
 ];
 const roots = new Map();
