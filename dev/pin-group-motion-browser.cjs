@@ -24,7 +24,8 @@ async function sample(page) {
     const animations = host.getAnimations({ subtree: true });
     return { moving: host.hasAttribute('data-liuli-pin-motion'), collapsed: host.hasAttribute('data-liuli-pin-collapsed'),
       rows: rows.map(node => ({ id: node.dataset.contactId, y: node.getBoundingClientRect().top, height: node.getBoundingClientRect().height,
-        display: getComputedStyle(node).display, opacity: getComputedStyle(node.querySelector('.item__content')).opacity,
+        display: getComputedStyle(node).display, visibility: getComputedStyle(node).visibility,
+        opacity: getComputedStyle(node.querySelector('.item__content')).opacity,
         original: node === window.originalRows.get(node.dataset.contactId), temporaryStyle: node.style.cssText })),
       surface: host.querySelector('.liuli-pin-surface')?.getBoundingClientRect().toJSON(),
       transitions: animations.filter(animation => animation instanceof CSSTransition).length,
@@ -77,7 +78,7 @@ async function sample(page) {
         const final = await sample(page);
         assert.equal(final.moving, false);
         assert.equal(final.collapsed, true);
-        assert.equal(final.rows[0].height, 8);
+        assert.equal(final.rows[0].height, 64);
         assert.equal(final.surface.height, 36);
       } else if (name === 'stable-scroll') {
         const result = await page.evaluate(async () => {
@@ -122,8 +123,10 @@ async function sample(page) {
           await page.evaluate(() => { for (const animation of document.querySelector('.recent-contact').getAnimations({ subtree: true })) animation.currentTime = 65; });
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           const middle = await sample(page);
-          assert(middle.rows[2].y < expanded.rows[2].y && middle.rows[2].y > 40, 'Following rows must move during collapse: ' + JSON.stringify(middle));
-          assert(middle.surface.height < expanded.surface.height && middle.surface.height > 36, 'Surface did not follow row height');
+          // 收起只把行内容淡出，几何保持自然高度：压矮行会让 QQ 的等高虚拟列表对不上。
+          // 收起只淡出行内容，几何保持自然高度（压矮行会让 QQ 的虚拟列表对不上）。
+          // 「淡出到一半」不作为断言：动效结束由 214ms 定时器收尾，采样时序不稳。
+          assert(Math.abs(middle.rows[2].y - expanded.rows[2].y) < 0.1, 'Collapsed rows must keep their geometry: ' + JSON.stringify(middle));
           await page.screenshot({ path: path.join(output, 'collapse-middle.png') });
           report.samples.push({ name, phase: 'middle', ...middle });
           await page.evaluate(() => { for (const animation of document.querySelector('.recent-contact').getAnimations({ subtree: true })) animation.finish(); });
@@ -131,7 +134,7 @@ async function sample(page) {
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           await page.waitForTimeout(60);
           const middle = await sample(page);
-          assert(middle.rows[2].y < expanded.rows[2].y && middle.rows[2].y > 40, 'Unpaused transitions did not advance');
+          assert(Math.abs(middle.rows[2].y - expanded.rows[2].y) < 0.1, 'Collapsed rows must keep their geometry: ' + JSON.stringify(middle));
           report.samples.push({ name, phase: 'natural-middle', ...middle });
         } else if (name === 'rapid-header-click') {
           await page.waitForTimeout(45);
@@ -177,9 +180,11 @@ async function sample(page) {
           await page.waitForTimeout(260);
           const collapsed = await sample(page);
           assert.equal(collapsed.moving, false);
-          assert.equal(collapsed.rows[0].height, 8);
+          // 置顶行保留 64px 占位，只是不显示；底板是贴在分组边界上的 36px 标题条。
+          assert.equal(collapsed.rows[0].height, 64);
+          assert.equal(collapsed.rows[1].height, 64);
+          assert.equal(collapsed.rows[1].visibility, 'hidden');
           assert.equal(collapsed.surface.height, 36);
-          assert.equal(collapsed.rows[1].display, 'none');
           assert(collapsed.rows.every(row => !row.temporaryStyle), 'Temporary row styles leaked');
           await page.evaluate(() => {
             window.toggle(false);

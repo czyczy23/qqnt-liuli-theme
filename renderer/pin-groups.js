@@ -59,8 +59,14 @@
   let resizeObserver = null;
   const resizeTargets = new Set();
   let fullRefresh = false;
-  let surfaceRun = [], surfaceFirst = false, surfaceComplete = false;
+  let surfaceRun = [], surfaceFirst = false, surfaceComplete = false, surfaceNoPins = false;
+  let emptyStreak = 0; // 连续量不到置顶行的次数，用来区分「回收行的一帧」和「置顶组真没了」
   let surfaceAnchor = null;
+  let lastCountText = ''; // 最近一次算出的「置顶 · N」，收起态标题用
+  let collapsedInset = null; // 行相对滚动视口的左右内缩，收起态量不到行时兜底
+  let seeking = false;
+  let cachedFloor = null; // 上次二分出的分组边界 scrollTop，结构变化时作废
+  let preparingMotion = false; // animateToggle 量自然高度的那一次 recompute，不走收起态分支
   const surfaceStyles = new WeakMap();
 
   function rememberStyle(node, properties) {
@@ -106,7 +112,8 @@
     // delivery (its content box may already be zero). Snap the paint surface
     // to the final collapsed/expanded geometry before the next refresh.
     if (root?.isConnected) syncSurface(surfaceRun, surfaceFirst, surfaceComplete);
-    schedule();
+    if (opts.group && opts.collapsed) seekCollapsedFloor();
+    else schedule();
   }
 
   function captureToggleRows() {
@@ -129,23 +136,26 @@
     });
   }
 
+  // 返回是否真的起了动效：没起（减少动效、页面隐藏）时调用方要自己收尾定位。
   function animateToggle(before) {
-    if (!before?.length || reducedMotion.matches || document.hidden) return;
+    if (!before?.length || reducedMotion.matches || document.hidden) return false;
     // Measure the real rows at their natural expanded sizes for this local
     // animation. The native uniform virtualizer does not remeasure each row.
     dropAttr(root, 'data-liuli-pin-collapsed');
-    recompute();
-    if (before.some(entry => entry.node.parentElement !== inner)) { reflectAttrs(); return; }
+    // 这一遍 recompute 是为了量自然高度：置顶行还没开始收，不能提前把标题搬走。
+    preparingMotion = true;
+    try { recompute(); } finally { preparingMotion = false; }
+    if (before.some(entry => entry.node.parentElement !== inner)) { reflectAttrs(); return false; }
     const state = { root, rows: [], timer: 0, heading: null };
     for (const entry of before) {
       const node = entry.node;
       const css = getComputedStyle(node);
       const first = ['first', 'single'].includes(node.getAttribute(PIN));
-      const target = opts.collapsed ? {
-        height: first ? 8 : 0, top: 0, bottom: first ? 8 : 0, marginTop: first ? parseFloat(css.marginTop) : 0,
-        marginBottom: 0
-      } : { height: node.getBoundingClientRect().height, top: parseFloat(css.paddingTop), bottom: parseFloat(css.paddingBottom),
-        marginTop: parseFloat(css.marginTop), marginBottom: parseFloat(css.marginBottom) };
+      // 收起只把行内容淡出，几何保持自然高度：行一旦被压矮，QQ 的等高虚拟列表的
+      // 窗口与占位就会跟实际内容对不上（列表乱跳、整屏只剩骨架屏）。
+      const target = { height: node.getBoundingClientRect().height, top: parseFloat(css.paddingTop),
+        bottom: parseFloat(css.paddingBottom), marginTop: parseFloat(css.marginTop),
+        marginBottom: parseFloat(css.marginBottom) };
       state.rows.push({ ...entry, target, style: rememberStyle(node, ROW_PROPS),
         content: entry.content.map(content => ({ ...content, style: rememberStyle(content.node, ['opacity', 'transition']) })) });
     }
@@ -184,6 +194,7 @@
       });
     }
     state.timer = setTimeout(stopToggleMotion, TOGGLE_MS + 34);
+    return true;
   }
 
   function isPinRow(node) {
@@ -261,6 +272,11 @@
       if (header) header.remove();
       return;
     }
+    // 收起态的标题由 root 上那一份承担（syncCollapsedChrome），行内不留。
+    if (opts.collapsed && !toggleMotion && !preparingMotion) {
+      if (header && header.parentElement === row) header.remove();
+      return;
+    }
     if (!header) {
       header = document.createElement('div');
       header.className = 'liuli-pin-heading';
@@ -293,6 +309,7 @@
     if (!inner) {
       syncResize();
       clearMarks();
+      if (opts.group && opts.collapsed && !toggleMotion && !preparingMotion) syncCollapsedChrome();
       return;
     }
 
@@ -305,6 +322,9 @@
 
     const realFirst = run.length > 0 && rows[0] === run[0] && atListTop(inner, measurements);
     const measuredFirst = root.querySelector('.viewport-list__measure .recent-contact-item');
+    // 只有「确实在列表顶部、且测量行也不是置顶行」才说明置顶组真的没了；
+    // 滚动途中量不到置顶行只是虚拟列表正在回收行。
+    const noPinsAtTop = !run.length && !isPinRow(measuredFirst) && atListTop(inner, measurements);
     // Keep the prefix while the top row is outside the rendered window. Only
     // an actual top-of-list with no pins may establish that it is unnecessary.
     if (run.length || isPinRow(measuredFirst)) setAttr(root, PREFIX, '1');
@@ -318,6 +338,16 @@
         placeholderHeight(bottomSpace, measurements) < 1);
     // 虚拟列表没渲染出组尾时只能确认下限，不能把首屏数量当成全部置顶数量。
     const countText = String(count) + (completeRun ? '' : '+');
+    // 只在列表顶部（置顶组从头开始）时更新总数：滚到分组中间时窗口里只剩组尾，
+    // 那个数字不是总数，收起态标题不能拿它当总数显示。
+    if (run.length && realFirst) lastCountText = countText;
+    if (run.length) {
+      const rect = run[0].getBoundingClientRect();
+      const viewport = (scroller || root).getBoundingClientRect();
+      if (rect.width > 0 && viewport.width > 0) {
+        collapsedInset = { left: rect.left - viewport.left, right: viewport.right - rect.right, width: rect.width };
+      }
+    }
 
     /* 先算出每行该是什么角色：
      *   first / single  只有真正的列表第一行才配拥有（小标题 + 上圆角）
@@ -352,12 +382,183 @@
     surfaceRun = run;
     surfaceFirst = realFirst;
     surfaceComplete = completeRun;
-    syncSurface(run, realFirst, completeRun);
+    surfaceNoPins = noPinsAtTop;
+    syncSurface(run, realFirst, completeRun, noPinsAtTop);
   }
 
+  /* ── 收起态：置顶行不可见（保留 64px 占位）+ 列表滚到分组之后 + 标题贴在分组边界 ──
+   * QQ 9.9.36 的会话列表是等高虚拟列表：窗口按 scrollTop 算，占位按 64px 步长算。
+   * 置顶会话多到占满窗口时，窗口里只有置顶行；收起把它们压成 0 高之后可视区一行
+   * 数据都没有，QQ 会用骨架屏把空视口填满（实测整屏只剩骨架）。所以置顶行只隐藏、
+   * 不压高度（几何不变，虚拟列表不会乱跳），再把 scrollTop 推到置顶分组之后，让
+   * 虚拟列表把非置顶会话渲染出来；标题挂在 root 上、贴着分组边界，点了就能展开。 */
+  function hasNonPinRow() {
+    if (!inner) return false;
+    for (const row of inner.children) if (!isPinRow(row)) return true;
+    return false;
+  }
+
+  // 置顶是连续前缀：只有窗口里同时有置顶行和非置顶行，分组边界才在窗口内。
+  function boundaryRow() {
+    if (!inner) return null;
+    let seenPin = false;
+    for (const row of inner.children) {
+      if (isPinRow(row)) { seenPin = true; continue; }
+      return seenPin ? row : null;
+    }
+    return null;
+  }
+
+  function rowStride() {
+    const probe = root?.querySelector('.viewport-list__measure > *');
+    const height = probe ? probe.getBoundingClientRect().height : 0;
+    return height > 0 ? height : 64;
+  }
+
+  // 标题顶边正好落在滚动视口顶部时的 scrollTop；边界不在窗口里时返回 null。
+  function collapsedFloor() {
+    const row = boundaryRow();
+    if (!row || !scroller?.isConnected) return null;
+    const viewport = scroller.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (!rect.height) return null;
+    return scroller.scrollTop + (rect.top - viewport.top) - HEAD_H;
+  }
+
+  function syncCollapsedChrome() {
+    if (!opts.group || !opts.collapsed || toggleMotion || preparingMotion || !root?.isConnected) return;
+    const host = root.getBoundingClientRect();
+    const viewport = (scroller || root).getBoundingClientRect();
+    const row = boundaryRow();
+    const rowRect = row ? row.getBoundingClientRect() : null;
+    const anchored = !!rowRect && rowRect.height > 0;
+    if (anchored) {
+      collapsedInset = {
+        left: rowRect.left - viewport.left,
+        right: viewport.right - rowRect.right,
+        width: rowRect.width
+      };
+    }
+    const inset = collapsedInset || { left: 6, right: 14, width: Math.max(0, viewport.width - 20) };
+    // 窗口里全是置顶行（整站都置顶，或边界还在下面）时把标题贴在视口顶部，
+    // 用户随时能展开；窗口里已经没有任何置顶行（滚到边界下面）才隐藏。
+    const show = anchored || (!!inner && !hasNonPinRow());
+    const top = anchored ? rowRect.top - HEAD_H : viewport.top;
+    // 收起态标题由 root 上这一份承担，行内那份必须清掉，否则 DOM 里会有两个。
+    if (inner) {
+      for (const stale of inner.querySelectorAll(':scope > .recent-contact-item > .liuli-pin-heading')) stale.remove();
+    }
+    let heading = root.querySelector(':scope > .liuli-pin-heading');
+    if (!heading) {
+      heading = document.createElement('div');
+      heading.className = 'liuli-pin-heading';
+      heading.setAttribute('role', 'button');
+      heading.tabIndex = 0;
+      root.appendChild(heading);
+    }
+    const text = '置顶 · ' + (lastCountText || '');
+    if (heading.textContent !== text) heading.textContent = text;
+    setAttr(heading, 'aria-expanded', 'false');
+    setAttr(heading, 'aria-label', '展开置顶会话');
+    const clipTop = Math.max(0, viewport.top - top);
+    const clipBottom = Math.max(0, top + HEAD_H - viewport.bottom);
+    const headingCss = show
+      ? 'position:absolute;top:' + (top - host.top) + 'px;left:' + (viewport.left - host.left + inset.left + 12) +
+        'px;right:' + (host.right - viewport.right + inset.right + 12) + 'px;height:' + HEAD_H +
+        'px;display:flex;clip-path:inset(' + clipTop + 'px 0 ' + clipBottom + 'px 0);'
+      : 'display:none;';
+    if (heading.style.cssText !== headingCss) heading.style.cssText = headingCss;
+    let surface = root.querySelector(':scope > .liuli-pin-surface');
+    if (!surface) {
+      surface = document.createElement('div');
+      surface.className = 'liuli-pin-surface';
+      surface.setAttribute('aria-hidden', 'true');
+      root.appendChild(surface);
+    }
+    const surfaceTop = Math.max(top - host.top, viewport.top - host.top);
+    const surfaceBottom = Math.min(top + HEAD_H + 8 - host.top, viewport.bottom - host.top);
+    const css = show && surfaceBottom > surfaceTop
+      ? 'display:block;left:' + (viewport.left - host.left + inset.left) + 'px;top:' + surfaceTop +
+        'px;width:' + inset.width + 'px;height:' + (surfaceBottom - surfaceTop) + 'px;border-radius:12px;'
+      : 'display:none;';
+    if (surfaceStyles.get(surface) !== css) {
+      surface.style.cssText = css;
+      surfaceStyles.set(surface, css);
+    }
+  }
+
+  // 收起后把列表滚到置顶分组之后。「窗口里出现非置顶行」对 scrollTop 单调（置顶是
+  // 连续前缀），所以按行二分；收敛时窗口里正好是「一串置顶行 + 第一条非置顶行」，
+  // 边界就在窗口内，可以直接算出标题贴顶的 scrollTop。
+  function seekCollapsedFloor() {
+    if (!opts.group || !opts.collapsed || toggleMotion || seeking || !scroller?.isConnected) return;
+    seeking = true;
+    setAttr(root, 'data-liuli-pin-seeking', '');
+    const origin = scroller.scrollTop;
+    const stride = rowStride();
+    const maxOf = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    let lo = 0, hi = Math.ceil(maxOf() / stride);
+    const finish = () => {
+      seeking = false;
+      if (root) dropAttr(root, 'data-liuli-pin-seeking');
+    };
+    // 上次定位过就直接用缓存的边界，验证一次即可，省掉整轮二分（实测二分要 1～1.5 秒）。
+    if (cachedFloor !== null) {
+      scroller.scrollTop = Math.min(cachedFloor, maxOf());
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!opts.group || !opts.collapsed || toggleMotion || !scroller?.isConnected) { finish(); return; }
+        const floor = collapsedFloor();
+        if (floor !== null && Math.abs(floor - cachedFloor) < 1) { finish(); syncCollapsedChrome(); return; }
+        cachedFloor = null;
+        finish();
+        seekCollapsedFloor();
+      }));
+      return;
+    }
+    const step = () => {
+      if (!opts.group || !opts.collapsed || toggleMotion || !scroller?.isConnected) { finish(); return; }
+      if (lo >= hi) {
+        const floor = collapsedFloor();
+        finish();
+        if (floor === null) {
+          // 整个列表都是置顶会话：没有可滚到的边界，回到原位，只把标题贴在顶部。
+          scroller.scrollTop = origin;
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (opts.group && opts.collapsed && !toggleMotion) syncCollapsedChrome();
+          }));
+          return;
+        }
+        const target = Math.max(0, Math.min(floor, maxOf()));
+        cachedFloor = target;
+        if (scroller.scrollTop < target - 0.5) scroller.scrollTop = target;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (opts.group && opts.collapsed && !toggleMotion) syncCollapsedChrome();
+        }));
+        return;
+      }
+      const mid = Math.floor((lo + hi) / 2);
+      scroller.scrollTop = Math.min(maxOf(), mid * stride);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!opts.group || !opts.collapsed || toggleMotion || !scroller?.isConnected) { finish(); return; }
+        if (hasNonPinRow()) hi = mid; else lo = mid + 1;
+        step();
+      }));
+    };
+    step();
+  }
+
+
   // 整组只铺一层底，不能每行向外扩 2px 再叠半透明色，否则接缝会变成横线。
-  function syncSurface(run, realFirst, completeRun) {
-    surfaceAnchor = null;
+  function syncSurface(run, realFirst, completeRun, dropWhenEmpty) {
+    if (opts.group && opts.collapsed && !toggleMotion && !preparingMotion) {
+      surfaceAnchor = null;
+      syncCollapsedChrome();
+      return;
+    }
+    if (!toggleMotion) {
+      const sticky = root.querySelector(':scope > .liuli-pin-heading');
+      if (sticky) sticky.remove();
+    }
     let surface = root.querySelector(':scope > .liuli-pin-surface');
     const candidates = opts.collapsed && !toggleMotion ? run.slice(0, 1) : run;
     const rects = new Map();
@@ -375,10 +576,20 @@
       if (rect.height > 0) { last = rect; break; }
     }
     if (!first || !last) {
-      if (surface) surface.remove();
-      if (!toggleMotion) surfaceAnchor = { surface: null };
+      // 虚拟列表正在回收行，这一帧量不到置顶行：把底板摘掉会闪一帧（真机实测往上滚
+      // 71 帧里有 10 帧底板整个消失）。保留上一帧的几何与滚动锚点，等行更新完由
+      // MutationObserver 触发下一次重算；只有确认列表顶部确实没有置顶行才摘掉。
+      // 回收行时连「列表顶部」都会被瞬时判真（占位高度会被重置），所以要连续几次
+      // 都量不到才真的摘掉。
+      if (dropWhenEmpty && ++emptyStreak >= 3) {
+        if (surface) surface.remove();
+        surfaceAnchor = null;
+        emptyStreak = 0;
+      }
       return;
     }
+    emptyStreak = 0;
+    surfaceAnchor = null;
     const host = rectOf(root);
     const viewport = scroller ? rectOf(scroller) : host;
     let headingCss;
@@ -460,6 +671,7 @@
   function schedule() {
     fullRefresh = true;
     surfaceAnchor = null;
+    cachedFloor = null;
     scheduleSurface();
   }
 
@@ -474,7 +686,7 @@
         else if (!surfaceAnchor || (surfaceAnchor.surface && surfaceAnchor.surface.parentElement !== root)) {
           const measurements = new Map();
           if (surfaceRun.length && atListTop(inner, measurements) !== surfaceFirst) recompute(measurements);
-          else syncSurface(surfaceRun, surfaceFirst, surfaceComplete);
+          else syncSurface(surfaceRun, surfaceFirst, surfaceComplete, surfaceNoPins);
         } else if (surfaceAnchor.surface) {
           const shift = (scroller.scrollTop - surfaceAnchor.scrollTop) * surfaceAnchor.scrollScale;
           paintSurface(surfaceAnchor, shift);
@@ -636,11 +848,13 @@
   }
 
   function apply(options) {
+    const wasCollapsed = opts.collapsed;
     const animate = options && opts.group && options.group !== false && root?.isConnected &&
       typeof options.collapsed === 'boolean' && options.collapsed !== opts.collapsed;
     const previousRoot = root;
     const before = animate ? captureToggleRows() : null;
     if (animate) stopToggleMotion();
+    seeking = false;
     if (options) Object.assign(opts, options);
     // group 关掉等同于 clear：不监听、不留标记，列表恢复 QQ 原样。
     if (!opts.group) {
@@ -652,12 +866,23 @@
     if (!mount()) return;
     try {
       recompute();
-      if (before && root === previousRoot) animateToggle(before);
+      if (wasCollapsed && !opts.collapsed && scroller?.isConnected) {
+        // 展开：置顶行回到自然高度，列表必须回到顶部才看得见它们。
+        scroller.scrollTop = 0;
+        schedule();
+      }
+      // 起了动效就由 stopToggleMotion 收尾定位；没起（减少动效等）这里直接定位。
+      const animated = !!(before && root === previousRoot && animateToggle(before));
+      // 只在「刚变成收起」时定位一次。index.js 的设置同步与结构观察者会反复 apply，
+      // 每次都重新二分定位的话列表会不停跳（实测表现为滚动条抽搐）。
+      if (!animated && opts.group && opts.collapsed && !wasCollapsed) seekCollapsedFloor();
     } catch (e) {}
   }
 
   function clear() {
     opts.group = false;
+    seeking = false;
+    cachedFloor = null;
     unbind();
     clearRoot(root);
     root = null;

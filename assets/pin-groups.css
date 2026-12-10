@@ -121,19 +121,18 @@ body .recent-contact .recent-contact-item[data-liuli-pin] .secondary-info::after
   mask: var(--ll-pin-icon) center / contain no-repeat !important;
   pointer-events: none !important;
 }
-body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item[data-liuli-pin]:not([data-liuli-pin='first']):not([data-liuli-pin='single']) {
-  display: none !important;
+/* 收起：置顶行整体不可见，但保留 64px 占位。QQ 的等高虚拟列表按这个步长算窗口与
+ * 占位，行一旦被压成 0 高，窗口和占位就会跟实际内容对不上（9.9.36 实测：列表乱跳、
+ * 整屏只剩头像圆 + 两条灰条的骨架屏）。几何保持不变时虚拟列表不会重算，收起只是
+ * 把置顶行藏起来，再由 pin-groups.js 把列表滚到分组之后、标题贴在分组边界上。 */
+body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item[data-liuli-pin] {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
-body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item:is([data-liuli-pin='first'], [data-liuli-pin='single']):not(#ll):not(#ll):not(#ll) {
-  height: 8px !important;
-  min-height: 0 !important;
-  max-height: 8px !important;
-  padding: 0 0 8px !important;
-  box-sizing: border-box !important;
-  border-radius: 12px !important;
-}
-body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item:is([data-liuli-pin='first'], [data-liuli-pin='single']) > :not(.liuli-pin-heading) {
-  display: none !important;
+/* 定位「置顶分组之后」的滚动位置时，虚拟列表会在几个位置之间来回跳，先把行藏起来。 */
+.recent-contact[data-liuli-pin-seeking] .viewport-list__inner,
+.recent-contact[data-liuli-pin-seeking] > .liuli-pin-surface {
+  visibility: hidden !important;
 }
 body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item[data-liuli-pin].recent-contact-item--selected:not(#ll):not(#ll):not(#ll)::before {
   display: none !important;

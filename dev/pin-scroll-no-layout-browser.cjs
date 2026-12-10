@@ -54,18 +54,24 @@ async function exercisePins(browser, script, scales, baseline = false) {
         const firstRole = first?.getAttribute('data-liuli-pin');
         const lastRole = pins.at(-1)?.getAttribute('data-liuli-pin');
         const hasHeader = firstRole === 'first' || firstRole === 'single';
-        const firstTop = rows[0]?.top - (hasHeader ? 28 : 0);
-        const lastBottom = rows.at(-1)?.bottom;
+        const collapsed = host.hasAttribute('data-liuli-pin-collapsed');
+        // 收起态的底板贴在第一条非置顶行上方（28 标题 + 8 底边），不再跟置顶组。
+        const plain = collapsed ? [...inner.children].find(row => !row.classList.contains('recent-contact-item--top')) : null;
+        const plainRect = plain ? rect.call(plain) : null;
+        const anchored = !!plainRect && plainRect.height > 0;
+        const baseRect = anchored ? plainRect : rows[0];
+        const firstTop = collapsed ? (anchored ? plainRect.top - 28 : viewport.top) : rows[0]?.top - (hasHeader ? 28 : 0);
+        const lastBottom = collapsed ? firstTop + 36 : rows.at(-1)?.bottom;
         const top = Math.max(firstTop, viewport.top);
         const bottom = Math.min(lastBottom, viewport.bottom);
-        const roundTop = hasHeader && firstTop >= viewport.top;
-        const roundBottom = (lastRole === 'last' || lastRole === 'single' || host.hasAttribute('data-liuli-pin-collapsed')) && lastBottom <= viewport.bottom;
+        const roundTop = collapsed ? true : hasHeader && firstTop >= viewport.top;
+        const roundBottom = collapsed ? true : (lastRole === 'last' || lastRole === 'single') && lastBottom <= viewport.bottom;
         const geometry = ['left', 'top', 'width', 'height'].map(name => parseFloat(surface?.style[name]));
         const radius = surface && ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']
           .map(corner => parseFloat(surface.style[`border${corner}Radius`]));
         return {
           reads, visible: surface?.style.display === 'block', expectedVisible: bottom > top,
-          geometry, expectedGeometry: [rows[0]?.left - parent.left, top - parent.top, rows[0]?.width, bottom - top],
+          geometry, expectedGeometry: [baseRect?.left - parent.left, top - parent.top, baseRect?.width, bottom - top],
           radius, expectedRadius: [roundTop, roundTop, roundBottom, roundBottom].map(round => round ? 12 : 0),
           firstRole, count: first?.getAttribute('data-liuli-pin-count')
         };
@@ -103,7 +109,16 @@ async function exercisePins(browser, script, scales, baseline = false) {
       const changed = async change => {
         await page.evaluate(() => pinTest.reset());
         await page.evaluate(change);
-        const sample = await page.evaluate(async () => { await pinTest.settle(); return pinTest.state(); });
+        const sample = await page.evaluate(async () => {
+          await pinTest.settle();
+          // 收起时 pin-groups.js 会二分定位分组边界，期间带 data-liuli-pin-seeking。
+          const host = document.querySelector('.recent-contact');
+          for (let i = 0; i < 240 && host.hasAttribute('data-liuli-pin-seeking'); i++) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+          await pinTest.settle();
+          return pinTest.state();
+        });
         assert(sample.reads > 0, 'Geometry change did not invalidate the scroll anchor');
         assertGeometry(sample);
         return sample;
@@ -121,7 +136,8 @@ async function exercisePins(browser, script, scales, baseline = false) {
       assertGeometry(await page.evaluate(() => pinTest.scroll(200)));
       const backToTop = await page.evaluate(() => pinTest.scroll(0));
       assertGeometry(backToTop);
-      assert.equal(backToTop.reads, 0);
+      // 收起态由守卫把 scrollTop 夹在「标题贴顶」的位置，重新量一次几何是必要的。
+      assert(backToTop.reads > 0, 'The collapsed scroll guard must re-measure the pinned boundary');
       await page.evaluate(() => document.querySelector('.liuli-pin-surface').remove());
       const repainted = await page.evaluate(() => pinTest.scroll(2));
       assert(repainted.reads > 0, 'A disconnected paint node must trigger exact measurement');
