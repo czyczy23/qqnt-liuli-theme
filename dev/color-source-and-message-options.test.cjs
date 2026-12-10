@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../renderer/index.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../renderer/index.js'), 'utf8').replace(/\r\n/g, '\n');
 
 function functionSource(name) {
   const marker = 'function ' + name + '(';
@@ -45,6 +45,7 @@ function harness(initial = {}, extract = async () => '#aa3300') {
       return { '--ll-brand': theme.seed, '--ll-on-glass': '#112233', '--ll-on-glass-rgb': '17,34,51' };
     },
     roleVars: (_mcu, theme) => ({ '--ll-bubble-self': theme.seed }),
+    sampleWallpaper() {}, syncPopupInk() {}, llApplyGlass() {}, llApplySelectionGlass() {},
     syncSelectionContrast() {}, llApplyModeSettings() {}, refreshPaletteInfo() {}, syncBubbleWidth() {},
     moveSenderIntoBubble() { reflows.push('sender'); }, groupMessages() { reflows.push('group'); },
     scheduleStick() { reflows.push('stick'); }, llApplyPinGroups() {},
@@ -55,7 +56,7 @@ function harness(initial = {}, extract = async () => '#aa3300') {
   const storageEnd = source.indexOf('\n  let llVeilSegRefreshers', storageStart);
   assert(storageStart >= 0 && storageEnd > storageStart);
   vm.runInContext([
-    functionSource('llNormalizeColorSeed'), declaration('DEFAULT_SETTINGS'), functionSource('llNormalizeSettings'),
+    functionSource('llNormalizeColorSeed'), declaration('DEFAULT_SETTINGS'), declaration('LL_GLASS_TINT'), functionSource('llNormalizeSettings'),
     'let llModeCfg = llNormalizeSettings(initial); let llSettingsApplied = true; let llSuppressBroadcast = false;',
     'const llPanelSettings = new Set([panel]); let paletteGeneration = 0;',
     functionSource('applyDynamicPalette'), functionSource('applySettings'), source.slice(storageStart, storageEnd),
@@ -77,7 +78,9 @@ test('自定义seed只接受六位十六进制，旧配置默认继续壁纸取�
   assert.equal(old.chatStyle, 'tim');
   assert.equal(old.avatarPosition, 'top');
   assert.equal(old.timSenderPosition, 'outside');
-  for (const key of ['showMessageTitles', 'showMessageIdentity', 'truncateMessageNames']) assert.equal(old[key], true);
+  assert.equal(old.showMessageTitles, true);
+  assert.equal(old.showMessageIdentity, true);
+  assert.equal(old.truncateMessageNames, false);
   const invalid = api.normalize({ colorSource: 'unknown', customColor: 'url(secret)' });
   assert.equal(invalid.colorSource, 'wallpaper');
   assert.equal(invalid.customColor, '#1d9bf0');
@@ -231,7 +234,7 @@ test('isMiniFishingWindow 识别路由、查询参数和 MiniFishing* 窗口名�
   }
 });
 
-test('自定义颜色沿用MCU和颜色角色派生，不读取壁纸；选色保存规范化seed', async () => {
+test('自定义颜色沿用MCU和颜色角色派生，不从壁纸提取seed；选色保存规范化seed', async () => {
   let extractions = 0;
   const h = harness({}, async () => { extractions++; return '#aa3300'; });
   h.api.apply({ colorSource: 'custom', customColor: '#AB90F1' }, true);
@@ -270,19 +273,22 @@ test('跨窗口设置事件更新seed和消息选项，不把收到的配置再�
   assert(h.attrs.has('data-liuli-full-message-names'));
 });
 
-test('三项消息显示开关独立生效；恢复旧默认不留下隐藏/完整名称标记', () => {
+test('三项消息显示开关独立生效；恢复默认时显示头衔、身份和完整昵称', () => {
   const h = harness();
   const options = [
     ['showMessageTitles', 'data-liuli-hide-message-titles'],
     ['showMessageIdentity', 'data-liuli-hide-message-identity'],
     ['truncateMessageNames', 'data-liuli-full-message-names']
   ];
+  const allEnabled = Object.fromEntries(options.map(([key]) => [key, true]));
   for (const [key, attribute] of options) {
-    h.api.apply({ [key]: false }, false);
+    h.api.apply({ ...allEnabled, [key]: false }, false);
     for (const [, target] of options) assert.equal(h.attrs.has(target), target === attribute);
   }
-  h.api.apply({}, false);
+  h.api.apply(allEnabled, false);
   for (const [, target] of options) assert(!h.attrs.has(target));
+  h.api.apply({}, false);
+  for (const [key, target] of options) assert.equal(h.attrs.has(target), key === 'truncateMessageNames');
 });
 
 test('bubble spacing scale defaults and clamps independently of font size and maximum width', () => {

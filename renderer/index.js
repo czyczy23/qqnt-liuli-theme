@@ -4390,8 +4390,8 @@
         // 进而把 #liuli-input-overlay 永久隐藏（表情/+ 按钮消失）。
         const cs = getComputedStyle(bar);
         const box = bar.getBoundingClientRect();
-        const visible = cs.display !== 'none' && cs.visibility !== 'hidden' &&
-          box.width > 0 && box.height > 0;
+        const visible = !!host?.querySelector(':scope > .msg-input') &&
+          cs.display !== 'none' && cs.visibility !== 'hidden' && box.width > 0 && box.height > 0;
         if (visible !== bar.hasAttribute(forwardAttribute)) bar.toggleAttribute(forwardAttribute, visible);
         forwardBars.add(bar);
         if (host) {

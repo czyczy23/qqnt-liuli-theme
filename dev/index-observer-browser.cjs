@@ -6,7 +6,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.argv[2] || 'playwright');
 const root = path.resolve(__dirname, '..');
-const output = path.resolve(process.argv[4] || path.join(root, '../../output/playwright/index-scroll-audit-20261113'));
+const output = path.resolve(process.argv[4] || path.join(root, 'out/input-qa-final/observer'));
 fs.mkdirSync(output, { recursive: true });
 const source = fs.readFileSync(path.join(root, 'renderer/index.js'), 'utf8');
 const filesDeclaration = source.slice(source.indexOf('  const FILES = ['), source.indexOf('  const STYLE_ID'));
@@ -88,7 +88,7 @@ const fixture = `<!doctype html><style>body{color:rgb(33,34,35);--ll-on-glass-2:
       const llGroupKey=()=> 'fixture';
       const llRiseIn=()=>{}, llVisibleIn=()=>[], llHandleAdded=()=>{}, llMembersArrived=()=>{};
       const ensureHoverEntries=()=>{}, llWatchContactList=()=>{}, llApplyPinGroups=()=>{};
-      const mountSettingsEntry=()=>{}, llLayoutPass=()=>{}, keepWindowControlsVisible=()=>{}, mountInputBar=()=>{};
+      const llApplySelectionGlass=()=>{}, mountSettingsEntry=()=>{}, llLayoutPass=()=>{}, keepWindowControlsVisible=()=>{}, mountInputBar=()=>{};
       const syncBubbleWidth=()=>count('syncBubbleWidth'), scheduleStick=()=>count('scheduleStick');
       const markQuoteRoots=()=>{}, llMarkdownPass=()=>count('markdown'), llAtPass=()=>{};
       window.__liuliVoiceLayout={refresh:()=>count('voiceRefresh')};
@@ -130,8 +130,14 @@ const fixture = `<!doctype html><style>body{color:rgb(33,34,35);--ll-on-glass-2:
     const layoutCss = fs.readFileSync(path.join(root, 'assets/layout.css'), 'utf8');
     const forwardCss = layoutCss.slice(layoutCss.indexOf('/* ── 多选底栏'), layoutCss.indexOf('/* #61：仅隐藏'));
     assert(forwardCss.includes('data-liuli-forward-visible'));
-    const originalForwardCss = forwardCss.replaceAll('[data-liuli-forward-visible][data-liuli-forward-visible]',
-      ':not([style*="display: none"]):not([style*="display:none"])');
+    // Independent reference for the original inline v-show fixtures (before fe4740b).
+    const floatBody = 'body:not([data-liuli-input-layout="native"])';
+    const activeBar = '.forward-ops:not([style*="display: none"]):not([style*="display:none"])';
+    const originalForwardCss = `
+      ${floatBody} .aio .chat-input-area > .msg-input:has(~ ${activeBar}),
+      ${floatBody} .aio .chat-input-area > .chat-func-bar:has(~ ${activeBar}) { display: none !important; }
+      ${floatBody}:has(.aio .chat-input-area > .msg-input ~ ${activeBar}) #liuli-input-overlay { display: none !important; }
+      ${floatBody} .aio .chat-input-area:has(> .msg-input ~ ${activeBar}) { justify-content: center !important; padding: 10px 0 !important; }`;
     await page.addStyleTag({ content: forwardCss });
     await page.evaluate(original => {
       const reference = document.createElement('style');
@@ -219,7 +225,7 @@ const fixture = `<!doctype html><style>body{color:rgb(33,34,35);--ll-on-glass-2:
         clear: host.firstElementChild.style.getPropertyValue('backdrop-filter'),
         priority: host.firstElementChild.style.getPropertyPriority('backdrop-filter') };
     });
-    assert.deepEqual(material, { queries: 1, glass: 'var(--ll-material-blur)', clear: 'none', priority: 'important' });
+    assert.deepEqual(material, { queries: 1, glass: 'var(--ll-glass-blur, var(--ll-material-blur))', clear: 'none', priority: 'important' });
     report.cases.push({ name: 'One material scan preserves root glass and descendant clearing', material });
     for (const selector of ['#message-inner', '#recent-inner', '.group-member-list', '#placeholder']) {
       await testCase('virtual geometry ' + selector, () => page.evaluate(selector => {
@@ -485,6 +491,54 @@ const fixture = `<!doctype html><style>body{color:rgb(33,34,35);--ll-on-glass-2:
     assert.equal(await early.locator('.pic-element').evaluate(el => el.style.getPropertyValue('--ll-picture-ratio')), '1.5');
     report.cases.push({ name: 'New picture ratio needs no geometry reads' });
     await early.close();
+    // Keep one editing chat active while an unrelated host mounts a forward panel.
+    await page.evaluate(() => {
+      document.querySelector('.aio').insertAdjacentHTML('beforeend',
+        '<div class="chat-input-area"><div class="msg-input">Editor</div><div class="forward-ops" style="display:none">Actions</div></div>');
+      document.body.insertAdjacentHTML('beforeend', '<div id="liuli-input-overlay">Controls</div>');
+    });
+    // A mounted bar may be hidden by native CSS even without an inline display value.
+    await page.addStyleTag({ content: '.input-test-hidden .forward-ops { display: none; } .forward-ops.input-test-zero { height: 0; overflow: hidden; }' });
+    const editorArea = page.locator('.aio .chat-input-area').first();
+    await editorArea.evaluate(area => {
+      area.classList.add('input-test-hidden');
+      area.querySelector('.forward-ops').style.removeProperty('display');
+    });
+    for (const [state, expected] of [['stylesheet-hidden', false], ['visible', true], ['zero-height', false]]) {
+      if (state === 'visible') await editorArea.evaluate(area => area.classList.remove('input-test-hidden'));
+      if (state === 'zero-height') await editorArea.locator('.forward-ops').evaluate(bar => bar.classList.add('input-test-zero'));
+      await settle();
+      const marked = await editorArea.evaluate(area => [area.querySelector('.forward-ops'), area, document.body]
+        .map(node => node.hasAttribute('data-liuli-forward-visible')));
+      assert.deepEqual(marked, [expected, expected, expected], state);
+      report.cases.push({ name: 'Forward panel with direct editor: ' + state, marked });
+    }
+    const forwardStates = [];
+    for (const markup of [
+      '<div class="forward-ops">Actions</div>',
+      '<div><div class="msg-input">Nested editor</div></div><div class="forward-ops">Actions</div>'
+    ]) {
+      await page.evaluate(markup => {
+        document.getElementById('other-input')?.remove();
+        const other = document.createElement('div');
+        other.id = 'other-input';
+        other.className = 'chat-input-area';
+        other.innerHTML = markup;
+        document.querySelector('.aio').append(other);
+      }, markup);
+      await settle();
+      forwardStates.push(await page.evaluate(() => {
+        const other = document.getElementById('other-input');
+        const marked = el => el.hasAttribute('data-liuli-forward-visible');
+        return { bar: marked(other.querySelector('.forward-ops')), host: marked(other), body: marked(document.body),
+          editorVisible: !!document.querySelector('.msg-input').getClientRects().length,
+          overlayVisible: !!document.getElementById('liuli-input-overlay').getClientRects().length };
+      }));
+    }
+    report.cases.push({ name: 'Unrelated forward hosts with no direct editor', forwardStates });
+    for (const state of forwardStates) assert.deepEqual(state,
+      { bar: false, host: false, body: false, editorVisible: true, overlayVisible: true },
+      'An unrelated forward host must not hide controls in the editing chat');
     report.passed=true;
   } catch(error) {report.error=error.stack;process.exitCode=1;}
   finally {await browser.close();fs.writeFileSync(path.join(output,'observer-regressions.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));}

@@ -144,9 +144,16 @@ async function verifyChat(context, hash, attrs) {
     await page.mouse.click(300, 250);
     assert.equal(await more.getAttribute('data-open'), '0');
 
-    await page.evaluate(() => document.body.setAttribute('data-liuli-forward-visible', ''));
+    // This isolated mounting fixture supplies the page observer's state and geometry callback.
+    await page.evaluate(() => {
+      document.body.setAttribute('data-liuli-forward-visible', '');
+      window.mountInputBar();
+    });
     assert.equal(await overlay.isVisible(), false, 'Forward mode hides the overlay');
-    await page.evaluate(() => document.body.removeAttribute('data-liuli-forward-visible'));
+    await page.evaluate(() => {
+      document.body.removeAttribute('data-liuli-forward-visible');
+      window.mountInputBar();
+    });
     assert.equal(await overlay.isVisible(), true);
     await page.evaluate(markup => {
       window.previousOverlay = document.getElementById('liuli-input-overlay');
