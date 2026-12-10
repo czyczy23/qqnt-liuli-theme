@@ -529,6 +529,10 @@
     const changed = id !== currentId;
     // 滚动中不量几何：位置靠 scrollTop 差值跟着走，停稳后再校一次
     if (!changed && scrolling()) return;
+    // 置顶分组收起/展开是一段 180ms 的 transform 过渡（pin-groups.css），期间行位每帧都在变。
+    // 那一段不能当成「排序换位」逐帧追随，否则药丸会跟着动画飞；动效结束后由
+    // schedulePinSettle（320ms）统一校一次，再恢复正常跟随。
+    if (!changed && root.hasAttribute('data-liuli-pin-motion')) return;
     const hadGeom = !!geom;
     const prevTop = geom ? geom.top : null;
     if (!measure()) {
