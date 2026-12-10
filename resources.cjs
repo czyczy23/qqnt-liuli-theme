@@ -23,6 +23,8 @@ const SCRIPTS = [
   'renderer/latex.js',
   'renderer/markdown.js',
   'renderer/name-shadow.js',
+  // 液态玻璃引擎：必须排在 index.js 之前（index 启动时 applySettings 会调 window.LiuliGlass）。
+  'renderer/liquid-glass.js',
   'renderer/index.js'
 ];
 const roots = new Map();

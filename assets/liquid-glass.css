@@ -1,0 +1,173 @@
+/* ============================================================
+ * 琉璃 · 液态玻璃（Liquid Glass）— 高光/柔光层
+ * ------------------------------------------------------------
+ * 复刻 Kyant0/AndroidLiquidGlass 的 Backdrop Highlight.Default：
+ *   paint.strokeWidth = ceil(width) * 2  → 1px 环
+ *   paint.blur(0.25dp)                  → 极轻微柔化
+ *   color = White 0.5，blendMode = Plus
+ *   强度 = pow(|dot(gradSd, (cos45, sin45))|, falloff)
+ * iOS 26 / Backdrop 的实机观感是：清澈的玻璃面 + 一圈细而亮的白边
+ * （左上最亮、右下稍暗）+ 极淡的表面柔光，所以这里：
+ *   .liuli-glass-highlight = 1px 方向性亮环（mask 掏空）+ 轻微外发光
+ *   .liuli-glass-sheen     = 左上表面光 + 顶部两角的小高光
+ *
+ * 折射与色散不在这里：由 renderer/liquid-glass.js 写入内联
+ * backdrop-filter: url(#liuli-glass-N) <原模糊>（先折射后模糊）。
+ * ============================================================ */
+
+.liuli-glass-highlight,
+.liuli-glass-sheen,
+.liuli-glass-depth {
+  display: none;
+}
+
+/* mask-composite 用来把实心背景掏空成 1px 环；不支持就干脆不显示，
+ * 绝不能退化成「整块半透明白色盖在玻璃上」。 */
+@supports (-webkit-mask-composite: xor) {
+  .liuli-glass-highlight {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 22;
+    padding: 1px;
+    border-radius: inherit;
+    pointer-events: none;
+    background: conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0.015) 0deg,
+      rgba(255, 255, 255, 0) 26deg,
+      rgba(255, 255, 255, 0) 232deg,
+      rgba(255, 255, 255, 0.06) 262deg,
+      rgba(255, 255, 255, var(--ll-glass-ring-alpha, 0.3)) 300deg,
+      rgba(255, 255, 255, 0.06) 338deg,
+      rgba(255, 255, 255, 0) 360deg
+    );
+    filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.16));
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    mix-blend-mode: plus-lighter;
+  }
+
+  /* 亮色主题玻璃本身接近白色，加色高光要更亮一点才看得出来。 */
+  body[data-liuli-dark='0'] .liuli-glass-highlight {
+    background: conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0.02) 0deg,
+      rgba(255, 255, 255, 0) 26deg,
+      rgba(255, 255, 255, 0) 232deg,
+      rgba(255, 255, 255, 0.1) 262deg,
+      rgba(255, 255, 255, var(--ll-glass-ring-alpha-light, 0.45)) 300deg,
+      rgba(255, 255, 255, 0.1) 338deg,
+      rgba(255, 255, 255, 0) 360deg
+    );
+  }
+}
+
+/* 厚度层：顶部倒角受光 + 底部暗边 + 内侧柔和压暗，
+ * 让玻璃看起来是有厚度的亚克力板，而不是一张悬浮纸片。 */
+.liuli-glass-depth {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.36),
+    inset 0 2px 6px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.2),
+    inset 0 0 24px rgba(0, 0, 0, 0.07);
+}
+
+body[data-liuli-dark='0'] .liuli-glass-depth {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.5),
+    inset 0 2px 6px rgba(255, 255, 255, 0.2),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.12),
+    inset 0 0 24px rgba(0, 0, 0, 0.04);
+}
+
+/* 外投影：让玻璃与背后的壁纸产生空间距离（Backdrop 的 Shadow.Default）。
+ * 用 !important 覆盖主题里较平的 box-shadow；后来注入的样式表在同等
+ * 特异性与重要性下优先，所以这里能稳定生效。 */
+.liuli-glass-lens {
+  box-shadow:
+    0 16px 40px -14px rgba(0, 0, 0, 0.38),
+    0 4px 14px -6px rgba(0, 0, 0, 0.22) !important;
+}
+
+body[data-liuli-dark='0'] .liuli-glass-lens {
+  box-shadow:
+    0 16px 40px -14px rgba(40, 30, 10, 0.22),
+    0 4px 14px -6px rgba(40, 30, 10, 0.12) !important;
+}
+
+/* 表面柔光 + 顶部两角的小高光；plus-lighter 只做加亮，不改变色相，
+ * 对文字对比度影响很小。 */
+.liuli-glass-sheen {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(54px 20px at 10% 0%, rgba(255, 255, 255, 0.15), transparent 72%),
+    radial-gradient(38px 15px at 88% 0%, rgba(255, 255, 255, 0.07), transparent 72%),
+    radial-gradient(
+      130% 95% at 16% -12%,
+      rgba(255, 255, 255, var(--ll-glass-sheen-alpha, 0.1)) 0%,
+      rgba(255, 255, 255, 0) 58%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(var(--ll-glass-sheen-alpha, 0.1) * 0.5)) 0%,
+      rgba(255, 255, 255, 0) 38%
+    );
+  mix-blend-mode: plus-lighter;
+  opacity: 0.95;
+}
+
+body[data-liuli-dark='0'] .liuli-glass-sheen {
+  --ll-glass-sheen-alpha: 0.07;
+}
+
+/* 关闭高光时把两层藏掉（引擎在不开高光时不建这些节点，这里只是兜底） */
+.liuli-glass-highlight[hidden],
+.liuli-glass-sheen[hidden] {
+  display: none !important;
+}
+
+/* 右键菜单：主题 layout.css 把材质/模糊画在 ::before 上（父级 backdrop-filter
+ * 变成定位参照后，里面 position:fixed 的子菜单会错位），所以引擎不碰元素自身，
+ * 只写 --ll-glass-lens-filter，由这条规则套到伪元素上。伪元素 inset:0 与元素
+ * 同尺寸，位移贴图可以直接复用。 */
+body .q-context-menu.liuli-glass-lens:not(.is-pure)::before,
+body .q-context-menu.liuli-glass-lens.is-pure:has(> .q-context-menu-item)::before {
+  backdrop-filter: var(--ll-glass-lens-filter) !important;
+  -webkit-backdrop-filter: var(--ll-glass-lens-filter) !important;
+}
+
+/* 浮层色调：选了「深色」就把弹层里的文字/图标切成浅色，选了「浅色」就切成
+ * 深色，避免深色玻璃上仍是深色文字看不清。变量写在浮层容器上，随继承生效。 */
+body[data-ll-glass-tint='dark'] :is(.q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-popup__main, .q-popup__modal, .form-modal, .q-pulldown-menu-wrapper, .pulldown-menu, .menu-stickers-panel, .handoff-menu, .q-float-card, .bar-more-menu-inner, .panel-container, .buddy-profile, .group-profile-card, .group-member-card, .mini-buddy, .editor-at-panel, .bot-panel-wrapper) {
+  --ll-on-glass: #f3f6fa;
+  --ll-on-glass-2: rgba(243, 246, 250, 0.8);
+  --ll-on-glass-3: rgba(243, 246, 250, 0.62);
+  --ll-on-glass-rgb: 243, 246, 250;
+  --ll-tint-rgb: 243, 246, 250;
+}
+
+body[data-ll-glass-tint='light'] :is(.q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-popup__main, .q-popup__modal, .form-modal, .q-pulldown-menu-wrapper, .pulldown-menu, .menu-stickers-panel, .handoff-menu, .q-float-card, .bar-more-menu-inner, .panel-container, .buddy-profile, .group-profile-card, .group-member-card, .mini-buddy, .editor-at-panel, .bot-panel-wrapper) {
+  --ll-on-glass: #1b2027;
+  --ll-on-glass-2: rgba(27, 32, 39, 0.78);
+  --ll-on-glass-3: rgba(27, 32, 39, 0.6);
+  --ll-on-glass-rgb: 27, 32, 39;
+  --ll-tint-rgb: 27, 32, 39;
+}

@@ -49,7 +49,9 @@
     // 置顶会话分组（#55）：排在最后，才能在 typography.css 的
     // .recent-contact-item::before/after { display:none !important } 之后接管
     // 行的两个伪元素。
-    'pin-groups.css'
+    'pin-groups.css',
+    // 液态玻璃（Backdrop 复刻）：排在最后，浮层材质规则才能盖过 layout.css。
+    'liquid-glass.css'
   ];
   const STYLE_ID = 'liuli-dsh-theme';
   const WALLPAPER_STYLE_ID = 'liuli-wallpaper-style';
@@ -378,13 +380,13 @@
     );
   }
   const GLASS = [
-    ['.container-sidebar', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-material-opacity))'],
-    ['.recent-contact', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-material-opacity))'],
-    ['.right-sidebar', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-material-opacity))'],
-    ['.group-box', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-material-opacity))'],
+    ['.container-sidebar', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)))'],
+    ['.recent-contact', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)))'],
+    ['.right-sidebar', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)))'],
+    ['.group-box', 'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)))'],
     [
       '.user-profile-card:not(.topbar-profile)',
-      'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-material-opacity))'
+      'var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)))'
     ]
   ];
   const CLEAR = [
@@ -659,8 +661,8 @@
           if (glass) {
             el.dataset.liuliGlass = '1';
             el.style.setProperty('background', glass[1], 'important');
-            el.style.setProperty('backdrop-filter', 'var(--ll-material-blur)', 'important');
-            el.style.setProperty('-webkit-backdrop-filter', 'var(--ll-material-blur)', 'important');
+            el.style.setProperty('backdrop-filter', 'var(--ll-glass-blur, var(--ll-material-blur))', 'important');
+            el.style.setProperty('-webkit-backdrop-filter', 'var(--ll-glass-blur, var(--ll-material-blur))', 'important');
             el.style.setProperty('border-radius', 'var(--ll-radius)', 'important');
           }
         }
@@ -978,7 +980,21 @@
     showMessageIdentity: true,
     // 本 fork 与上游的默认值差异：昵称默认完整显示（上游按气泡宽度省略）。
     truncateMessageNames: false,
+    // 液态玻璃（Backdrop lens / Highlight 复刻，见 renderer/liquid-glass.js）
+    liquidGlass: true,
+    glassStrength: 44,
+    glassEdge: 28,
+    glassDispersion: 0.55,
+    glassDepth: true,
+    glassHighlight: true,
+    glassTint: 'brand',
     ...window.__liuliNameShadow?.toSettings()
+  };
+  // 浮层玻璃色调：brand 跟随壁纸取色（--ll-brand-rgb），dark / light 为固定色调。
+  const LL_GLASS_TINT = {
+    brand: 'var(--ll-brand-rgb, 29, 155, 240)',
+    dark: '24, 28, 36',
+    light: '240, 244, 250'
   };
   const DIM_MAX = 0.8;
   const DIM_FALLBACK = 0.18;
@@ -993,6 +1009,11 @@
     cfg.customColor = llNormalizeColorSeed(cfg.customColor) || DEFAULT_SOURCE;
     for (const key of ['showMessageTitles', 'showMessageIdentity', 'truncateMessageNames']) {
       cfg[key] = cfg[key] !== false;
+    }
+    cfg.glassTint = ['brand', 'dark', 'light'].includes(cfg.glassTint) ? cfg.glassTint : 'brand';
+    for (const [key, min, max] of [['glassStrength', 0, 80], ['glassEdge', 0, 80], ['glassDispersion', 0, 1]]) {
+      const n = Number(cfg[key]);
+      cfg[key] = Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : DEFAULT_SETTINGS[key];
     }
     for (const [key, min, max] of [['messageFontSize', 12, 24], ['nameFontSize', 10, 14], ['titleFontSize', 9, 14], ['bubbleScale', 80, 140], ['bubbleMaxWidth', 40, 100], ['selectedStrength', 15, 100]]) {
       const n = Number(cfg[key]);
@@ -1245,6 +1266,35 @@
     b.style.setProperty('--ll-selected-strength', String(llModeCfg.selectedStrength / 100));
     syncSelectionContrast();
     llApplyModeSettings();
+    // 液态玻璃模式：把「材质模糊 / 不透明度」按比例折算成更通透的玻璃参数，
+    // 再写浮层色调（右键菜单 / 对话框 / 浮层）。关闭时回落到旧版材质。
+    const materialBlur = Number(llModeCfg.blur);
+    const blurPx = isFinite(materialBlur) ? materialBlur : DEFAULT_SETTINGS.blur;
+    const materialFill = Number(llModeCfg.opacity);
+    const fill = isFinite(materialFill) ? materialFill : DEFAULT_SETTINGS.opacity;
+    const glassOn = llModeCfg.liquidGlass !== false;
+    const glassBlurPx = glassOn ? Math.max(2, blurPx * 0.26) : blurPx;
+    const glassFill = glassOn ? Math.max(0.05, Math.min(0.7, fill * 0.26)) : fill;
+    if (glassOn) {
+      const popupFill = Math.max(0.75, Math.min(0.9, glassFill + 0.62));
+      const popupBlurPx = Math.max(12, glassBlurPx + 4);
+      const tintName = LL_GLASS_TINT[llModeCfg.glassTint] ? llModeCfg.glassTint : 'brand';
+      const tint = LL_GLASS_TINT[tintName];
+      b.style.setProperty('--ll-glass-blur', 'blur(' + glassBlurPx.toFixed(1) + 'px) saturate(1.6)');
+      b.style.setProperty('--ll-glass-fill', glassFill.toFixed(3));
+      b.style.setProperty('--ll-glass-popup-fill', popupFill.toFixed(3));
+      b.style.setProperty('--ll-glass-popup-blur', 'blur(' + popupBlurPx.toFixed(1) + 'px) saturate(1.8)');
+      b.style.setProperty('--ll-glass-popup-tint', tint);
+      b.style.setProperty('--ll-float-bg', 'rgba(' + tint + ', ' + popupFill.toFixed(3) + ')');
+      b.style.setProperty('--ll-menu-bg', 'rgba(' + tint + ', ' + popupFill.toFixed(3) + ')');
+      b.dataset.llGlassTint = tintName;
+    } else {
+      for (const key of ['--ll-glass-blur', '--ll-glass-fill', '--ll-glass-popup-fill', '--ll-glass-popup-blur', '--ll-glass-popup-tint', '--ll-float-bg', '--ll-menu-bg']) {
+        b.style.removeProperty(key);
+      }
+      delete b.dataset.llGlassTint;
+    }
+    llApplyGlass();
     syncBubbleWidth();
     if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
     window.__liuliVoiceLayout?.refresh();
@@ -1290,6 +1340,29 @@
         }
       }
     }
+  }
+  // 液态玻璃（Backdrop 复刻）交给 renderer/liquid-glass.js；这里只搬运参数与开关。
+  // 拖动折射滑条时每帧重建位移贴图较贵，这里做 60ms 尾随去抖。
+  let llGlassTimer = 0;
+  function llApplyGlass() {
+    const api = window.LiuliGlass;
+    if (!api) return;
+    if (llGlassTimer) clearTimeout(llGlassTimer);
+    llGlassTimer = setTimeout(function () {
+      llGlassTimer = 0;
+      try {
+        api.apply({
+          enabled: llModeCfg.liquidGlass !== false,
+          strength: Number(llModeCfg.glassStrength),
+          edge: Number(llModeCfg.glassEdge),
+          dispersion: Number(llModeCfg.glassDispersion),
+          depthEffect: llModeCfg.glassDepth !== false,
+          highlight: llModeCfg.glassHighlight !== false
+        });
+      } catch (error) {
+        console.warn('[theme] liquid glass failed:', error && error.message);
+      }
+    }, 60);
   }
   function llSyncSettingDependencies() {
     const style = llModeCfg.chatStyle;
@@ -1409,6 +1482,35 @@
       unit: '',
       hint: '玻璃卡片的投影浓度',
       pct: v => v * 100
+    },
+    {
+      key: 'glassStrength',
+      label: '液态玻璃折射',
+      min: 0,
+      max: 80,
+      step: 1,
+      unit: 'px',
+      hint: '边缘镜片的向内位移量（Backdrop 的 refractionAmount）'
+    },
+    {
+      key: 'glassEdge',
+      label: '折射边缘宽度',
+      min: 0,
+      max: 80,
+      step: 1,
+      unit: 'px',
+      hint: '发生折射的边缘带宽度（Backdrop 的 refractionHeight）'
+    },
+    {
+      key: 'glassDispersion',
+      label: '色散强度',
+      min: 0,
+      max: 1,
+      step: 0.01,
+      unit: '',
+      hint: 'RGB 三通道分离折射产生的彩色镶边（Backdrop 的 chromaticAberration）',
+      pct: v => v * 100,
+      display: v => Math.round(v * 100) + '%'
     },
     {
       key: 'dimLight',
@@ -6016,6 +6118,99 @@
     });
     return row;
   }
+  // 「液态玻璃」开关行：开关本身只影响是否注入折射/高光层。
+  function buildGlassRow(settings) {
+    const row = document.createElement('div');
+    row.className = 'liuli-wp-fit liuli-mode-row liuli-glass-row';
+    const label = document.createElement('span');
+    label.textContent = '液态玻璃';
+    const seg = document.createElement('div');
+    seg.className = 'liuli-seg';
+    row.appendChild(label);
+    row.appendChild(seg);
+    const btns = {};
+    [
+      [true, '开'],
+      [false, '关']
+    ].forEach(function (p) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'liuli-seg__item';
+      b.textContent = p[1];
+      b.addEventListener('click', function () {
+        settings.liquidGlass = p[0];
+        saveSettings(settings);
+        applySettings(settings);
+        refresh();
+      });
+      seg.appendChild(b);
+      btns[p[0]] = b;
+    });
+    function refresh() {
+      const v = settings.liquidGlass !== false;
+      btns[true].classList.toggle('is-active', v);
+      btns[false].classList.toggle('is-active', !v);
+      row.classList.toggle('is-muted', !v);
+    }
+    refresh();
+    llVeilSegRefreshers.push(function (cfg) {
+      settings.liquidGlass = cfg ? cfg.liquidGlass !== false : true;
+      refresh();
+    });
+    return row;
+  }
+  // 「浮层色调」行：右键菜单 / 对话框 / 浮层的玻璃底色。
+  const LL_GLASS_TINTS = [
+    ['brand', '主题色'],
+    ['dark', '深色'],
+    ['light', '浅色']
+  ];
+  function buildGlassTintRow(settings) {
+    const row = document.createElement('div');
+    row.className = 'liuli-wp-fit liuli-mode-row liuli-glass-tint-row';
+    const label = document.createElement('span');
+    label.textContent = '浮层色调';
+    const seg = document.createElement('div');
+    seg.className = 'liuli-seg';
+    row.appendChild(label);
+    row.appendChild(seg);
+    const btns = {};
+    LL_GLASS_TINTS.forEach(function (p) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'liuli-seg__item';
+      b.textContent = p[1];
+      b.addEventListener('click', function () {
+        settings.glassTint = p[0];
+        saveSettings(settings);
+        applySettings(settings);
+        refresh();
+      });
+      seg.appendChild(b);
+      btns[p[0]] = b;
+    });
+    function refresh() {
+      const v = LL_GLASS_TINTS.some(function (p) {
+        return p[0] === settings.glassTint;
+      })
+        ? settings.glassTint
+        : 'brand';
+      Object.keys(btns).forEach(function (k) {
+        btns[k].classList.toggle('is-active', k === v);
+      });
+      row.classList.toggle('is-muted', settings.liquidGlass === false);
+    }
+    refresh();
+    llVeilSegRefreshers.push(function (cfg) {
+      settings.glassTint = cfg && LL_GLASS_TINTS.some(function (p) {
+        return p[0] === cfg.glassTint;
+      })
+        ? cfg.glassTint
+        : 'brand';
+      refresh();
+    });
+    return row;
+  }
   const LL_TAB_KEY = 'liuli-settings-tab';
   const LL_TABS = [
     {
@@ -6267,7 +6462,7 @@
         settings[f.key] = v;
         const pct = f.pct ? f.pct(v) : ((v - f.min) / (f.max - f.min)) * 100;
         slider.style.setProperty('--liuli-pct', Math.max(0, Math.min(100, pct)) + '%');
-        value.textContent = f.key === 'opacity' ? v.toFixed(2) : f.unit ? v + f.unit : v.toFixed(2);
+        value.textContent = f.display ? f.display(v) : f.key === 'opacity' ? v.toFixed(2) : f.unit ? v + f.unit : v.toFixed(2);
       };
       slider.addEventListener('input', () => {
         sync();
@@ -6283,6 +6478,12 @@
       if (f.veilKey) wrap.appendChild(buildVeilRow(f.veilKey, settings));
       pageLook.appendChild(wrap);
     }
+    pageLook.appendChild(buildGlassRow(settings));
+    pageLook.appendChild(buildGlassTintRow(settings));
+    const glassNote = document.createElement('div');
+    glassNote.className = 'liuli-field__hint liuli-glass__note';
+    glassNote.textContent = '液态玻璃：按 Backdrop 的 lens / Highlight 参数在玻璃边缘做折射、色散与高光；材质滑条会自动折算成更通透的玻璃。';
+    pageLook.appendChild(glassNote);
     const veilNote = document.createElement('div');
     veilNote.className = 'liuli-field__hint liuli-veil__note';
     veilNote.textContent = '遮罩颜色：「亮」盖一层白，「暗」盖一层黑。';

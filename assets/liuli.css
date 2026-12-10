@@ -141,9 +141,9 @@ body::after {
  * 宽 1797px，一起加材质会变成横贯窗口的玻璃长条。 */
 .user-profile-card:not(.topbar-profile),
 .fs-panel {
-  background: rgba(var(--ll-acrylic), var(--ll-material-opacity)) !important;
-  backdrop-filter: var(--ll-material-blur) !important;
-  -webkit-backdrop-filter: var(--ll-material-blur) !important;
+  background: rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
   border-radius: var(--ll-radius) !important;
   box-shadow: var(--ll-shadow) !important;
 }
@@ -420,9 +420,9 @@ a,
 .q-popover,
 .el-popover,
 .driver-popover {
-  background: rgba(var(--ll-acrylic-high), 0.94) !important;
-  backdrop-filter: blur(28px) saturate(1.8) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.8) !important;
+  background: rgba(var(--ll-acrylic-high), var(--ll-glass-popup-fill, 0.94)) !important;
+  backdrop-filter: var(--ll-glass-popup-blur, blur(28px) saturate(1.8)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-popup-blur, blur(28px) saturate(1.8)) !important;
   border-radius: var(--ll-radius) !important;
   box-shadow: var(--ll-shadow-float) !important;
 }
