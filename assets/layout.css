@@ -1253,6 +1253,10 @@ body:is([data-hash^="#/mini-fishing"], [window-name^="MiniFishing"], [data-liuli
 body[data-hash^="#/chat"] #app::after {
   content: none !important;
 }
+/* 群公告由覆盖整个视口的 .notice 承载玻璃，关闭独立窗口通用的厚底。 */
+body[data-hash^="#/notice/view/"] #app::after {
+  content: none !important;
+}
 /* QQ 在独立聊天窗里还写了一层 .chat-container 的 rgba(17,17,17,0.6)，
  * 不一起打透的话壁纸仍然是灰的（#52）。 */
 body[data-hash^="#/chat"] .chat-container {
@@ -1265,8 +1269,6 @@ body:not([data-liuli-scope="main"]) .sidebar-nav:not(#ll):not(#ll),
 body:not([data-liuli-scope="main"]) .container-content-view:not(#ll):not(#ll),
 body:not([data-liuli-scope="main"]) .panel-header:not(#ll):not(#ll),
 body:not([data-liuli-scope="main"]) .aio:not(#ll):not(#ll),
-body:not([data-liuli-scope="main"]) .notice:not(#ll):not(#ll),
-body:not([data-liuli-scope="main"]) .notice__container:not(#ll):not(#ll),
 body:not([data-liuli-scope="main"]) .sys-status-editor:not(#ll):not(#ll) {
   background: transparent !important;
   background-color: transparent !important;
@@ -1853,12 +1855,22 @@ body .q-dialog:not(#ll):not(#ll) {
   animation: none !important;
 }
 body .q-dialog .q-dialog-modal:not(#ll) {
+  /* 改这个 0.36 必须同步 renderer/index.js 的 DIALOG_SCRIM（浮层墨色按它折算），
+   * 两处各写一份，没有抽象。 */
   background: rgba(var(--ll-scrim-rgb), 0.36) !important;
 }
+/* 2026-12-09：这张卡片原来硬写 0.9 亚克力，比面板（--ll-glass-fill ≈ 0.13）厚一个档，
+ * 和「浮层与面板同一种材质」冲突（复核实测 ΔRGB=(+165,+15,+3)）。改成和面板同一套变量：
+ * 底色 var(--ll-menu-bg) 由 liquid-glass.css 解析成 rgba(--ll-acrylic, --ll-glass-fill)，
+ * 模糊 var(--ll-float-blur) 解析成 --ll-glass-blur。厚底（不跟 --ll-glass-fill 走）只剩三处，
+ * 都是「浮在密集内容正上方、0.5 不透明度下读不清」的场景，各自有独立注释：
+ *   ① 展开的导航 .container-sidebar —— 0.9 亚克力 + blur(28px)（本文件上方那条 data-liuli-r-nav）；
+ *   ② 搜索结果面板 body .main-search .search-result —— 0.92 亚克力 + blur(28px)（本文件 :878）；
+ *   ③ 设置页侧栏 body .aio .side-panel::before —— 0.9 亚克力 + blur(28px)（本文件下方那条）。 */
 body .q-dialog > .q-dialog-main:not(#ll):not(#ll) {
-  background: var(--ll-noise), rgba(var(--ll-acrylic), 0.9) !important;
-  backdrop-filter: var(--ll-float-blur, blur(28px) saturate(1.6)) !important;
-  -webkit-backdrop-filter: var(--ll-float-blur, blur(28px) saturate(1.6)) !important;
+  background: var(--ll-noise), var(--ll-menu-bg, var(--ll-float-bg)) !important;
+  backdrop-filter: var(--ll-float-blur, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+  -webkit-backdrop-filter: var(--ll-float-blur, var(--ll-glass-blur, var(--ll-material-blur))) !important;
   border-radius: var(--ll-radius) !important;
   box-shadow: var(--ll-float-shadow, var(--ll-shadow-float)) !important;
 }

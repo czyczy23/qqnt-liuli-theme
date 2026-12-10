@@ -66,6 +66,7 @@
     '.recent-contact',
     '.right-sidebar',
     '.group-box',
+    'body[data-hash^="#/notice/view/"] .notice',
     '.user-profile-card:not(.topbar-profile)',
     '.fs-panel'
   ].join(', ');
@@ -83,6 +84,15 @@
     '.q-pulldown-menu-wrapper',
     '.pulldown-menu',
     '.menu-stickers-panel',
+    // 2026-12-10 12:0x 真机采样：表情回应行 .menu-stickers（242×38，position:relative）
+    // 与表情选择面板（.expression-panel 内承载材质的那一层）已经和侧栏面板同一套
+    // fill + blur，但没有 .liuli-glass-highlight 这一圈高光描边——它们以前不在引擎
+    // 的浮层清单里。只把「真的带 backdrop-filter 的那一层」收进来：引擎本身会跳过
+    // bf:none 与 static 的元素，嵌套层（layout.css:2001 已把内层材质清掉）不会拿两次。
+    '.menu-stickers',
+    '.expression-panel > *',
+    '.expression-panel-inner',
+    '.sticker-panel',
     '.handoff-menu',
     '.q-float-card:not(.bar-more-menu)',
     '.bar-more-menu-inner',
@@ -710,7 +720,14 @@
       return;
     }
     var parent = el.parentElement;
-    if (parent) {
+    // 玻璃叠玻璃只处理最外层；但表情回应行（.menu-stickers）虽然是操作菜单 root 的
+    // 子孙，它自己是独立一块圆角玻璃（比菜单还宽），必须单独拿一层高光描边，
+    // 否则它就只有 fill + blur、没有面板那一圈环带 —— 真机截图里就是「透明底」。
+    var nestedGlass = false;
+    try {
+      nestedGlass = el.matches('.menu-stickers, .menu-stickers-wrapper');
+    } catch (e) {}
+    if (parent && !nestedGlass) {
       try {
         var glassParent = parent.closest(TARGET_SELECTOR);
         if (glassParent && els.has(glassParent)) return; // 玻璃叠玻璃：只处理最外层
@@ -767,7 +784,9 @@
     if (pseudo) {
       // 右键菜单：不碰元素自身的 backdrop-filter（会破坏 fixed 子菜单定位），
       // 只写自定义属性，由 liquid-glass.css 把它套到 ::before 上。
-      var popupBase = 'var(--ll-glass-popup-blur, saturate(1.6) blur(7px))';
+      // 2026-12-10 11:1x：基线从 --ll-glass-popup-blur（8.7px）改成面板那一档
+      // --ll-glass-blur（4.7px）——菜单要与侧栏面板完全一致，折射只是附加在同一个模糊上。
+      var popupBase = 'var(--ll-glass-blur, var(--ll-material-blur))';
       composed = popupBase + ' url(#' + f.id + ')';
       try {
         el.style.setProperty('--ll-glass-lens-filter', composed);

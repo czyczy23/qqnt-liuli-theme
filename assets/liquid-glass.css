@@ -68,19 +68,130 @@ body[data-liuli-dark='0'] .liuli-glass-highlight {
   display: none !important;
 }
 
-/* 右键菜单：主题 layout.css 把材质/模糊画在 ::before 上（父级 backdrop-filter
- * 变成定位参照后，里面 position:fixed 的子菜单会错位），所以引擎不碰元素自身，
- * 只写 --ll-glass-lens-filter，由这条规则套到伪元素上。伪元素 inset:0 与元素
- * 同尺寸，位移贴图可以直接复用。 */
+/* 右键菜单 / 「更多」菜单：主题 layout.css 把材质与模糊画在 ::before 上（父级带
+ * backdrop-filter 会让 position:fixed 的子菜单错位），引擎因此只写 --ll-glass-lens-filter。
+ * 2026-12-09 23:5x 真机 dump（v4）查明：引擎给菜单加上 .liuli-glass-lens 之后，下面这条
+ * 旧规则把 ::before 的模糊换成了 --ll-glass-lens-filter（引擎写的是 --ll-glass-popup-blur
+ * 即 8.7px + url(#lens)，不是面板那一档 4.7px；引用一旦失效整条声明作废 → 模糊变 none），
+ * 于是菜单打开几帧后就不再有与面板相同的模糊。填充/噪声本来就和面板一致（--ll-menu-bg）。
+ * 现在的口径：菜单与侧栏面板完全一致 —— 模糊固定取面板那一档，不再消费 lens 滤镜。
+ * 引擎仍会写 --ll-glass-lens-filter 与 .liuli-glass-lens，只是这里不再消费它。 */
 body .q-context-menu.liuli-glass-lens:not(.is-pure)::before,
 body .q-context-menu.liuli-glass-lens.is-pure:has(> .q-context-menu-item)::before {
-  backdrop-filter: var(--ll-glass-lens-filter) !important;
-  -webkit-backdrop-filter: var(--ll-glass-lens-filter) !important;
+  backdrop-filter: var(--ll-float-blur, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+  -webkit-backdrop-filter: var(--ll-float-blur, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+}
+/* 「更多」菜单（`.q-context-menu.more-menu`，真机 178×241）：v5 真机 dump 显示它的
+ * ::before 在 0/300/1000/2500ms 都算得和面板一样（rgba(31,47,49,0.08) + saturate(1.6)
+ * blur(4.7px)），但画面上看不到 —— 负 z-index 的伪元素在「滚动容器 + 合成层」里被吃掉，
+ * 隔离环境同样结构能正常显示，所以只能换机制：与侧栏面板一致，材质直接画在元素本体上，
+ * 不再用 ::before。变量、模糊、填充与噪声全部沿用面板那一组，没有另配比例。 */
+body .q-context-menu.more-menu:not(#ll) {
+  background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  /* 2026-12-10 11:4x：与右键菜单、侧栏面板完全一致 —— 面板算出来是
+   * saturate(1.6) blur(4.7px) url(#liuli-glass-N)，这里也吃引擎写的 --ll-glass-lens-filter
+   * （基线同样已改成面板那一档 --ll-glass-blur）。引擎没写时回退到纯面板模糊。 */
+  backdrop-filter: var(--ll-glass-lens-filter, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+  -webkit-backdrop-filter: var(--ll-glass-lens-filter, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+}
+body .q-context-menu.more-menu:not(#ll)::before {
+  content: none !important;
+}
+
+/* 独立群公告的 .notice 覆盖完整视口，包含标题栏、窗控与正文。
+ * 用正常浮层的亚克力、颗粒和投影，透镜承载层沿用面板的模糊令牌。
+ * 壁纸保留在 #app::before，不加对话框那层黑遮罩。 */
+body[data-hash^="#/notice/view/"] .notice:not(#ll) {
+  position: relative;
+  background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  border-radius: var(--ll-radius) !important;
+  box-shadow: var(--ll-float-shadow, var(--ll-shadow-float)) !important;
+}
+
+/* 保留原生布局、滚动和拖动区，只打透原来会覆盖整窗玻璃的表面。 */
+body[data-hash^="#/notice/view/"] .notice :is(.window-title-bar, .notice__container, .notice-view, .notice__content):not(#ll) {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+/* 表情回应行（.menu-stickers，真机 242×38，position:relative）：它挂在操作菜单 root 里，
+ * 但自己是独立一块圆角玻璃。材质本来就与面板同档（rgba(217,227,228,0.08) + blur），
+ * 缺的是那一圈高光描边（dump: hl=N）—— 引擎的「玻璃叠玻璃只处理最外层」把它跳过了，
+ * renderer/liquid-glass.js 里已给它单独豁免。这里只声明它自己是一块料，变量不另配。 */
+body .menu-stickers:not(#ll) {
+  background-color: rgba(var(--ll-acrylic, 217, 227, 228), var(--ll-glass-fill, var(--ll-material-opacity, 0.078))) !important;
+  background-image: var(--ll-noise, none) !important;
+  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  position: relative !important;
+  border-radius: var(--ll-radius, 14px) !important;
+}
+
+/* 右键菜单（`.q-context-menu`，不含 `.more-menu`）：真机已验证「本体这一层会渲染」
+ * （「更多」菜单就是这样修好的），但本体一旦带 backdrop-filter 就会变成 position:fixed
+ * 子菜单的定位参照——实测：无 backdrop-filter 时固定子元素落在视口 (20,40)，有则落在
+ * 容器+偏移 (420,140)。所以只在「当前没有内嵌子菜单」时把材质挂到本体；子菜单一插入，
+ * :has() 失效 → 本体自动回到无 backdrop-filter 的状态，子菜单定位不受影响。
+ * 变量、模糊、填充与噪声仍是面板那一组，没有另配比例。 */
+body .q-context-menu:not(.more-menu):not(#ll):not(:has(.q-context-sub-menu__container)) {
+  background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  /* 2026-12-10 11:1x：折射也跟面板对齐——引擎写 --ll-glass-lens-filter（基线已改成面板那一档），
+   * 没写时回退到纯面板模糊。若真机出现「闪一下变透明」，说明 lens 引用失效，撤回这一行。 */
+  backdrop-filter: var(--ll-glass-lens-filter, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+  -webkit-backdrop-filter: var(--ll-glass-lens-filter, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+}
+body .q-context-menu:not(.more-menu):not(#ll):not(:has(.q-context-sub-menu__container))::before {
+  content: none !important;
+}
+
+/* 内嵌的回应条和帮助子菜单需要独立采样背后的消息和壁纸。
+ * Chromium 会把 fixed 父菜单合成到一层，子层即使有环带也可能采不到外部背景。
+ * 两个菜单都挂在 body 下，沿用 QQ 的 top/left，只把父菜单变成定位壳。 */
+body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) {
+  position: absolute !important;
+  z-index: auto !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers)::before {
+  content: "" !important;
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 4000 !important;
+  border-radius: inherit !important;
+  pointer-events: none !important;
+  background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  backdrop-filter: var(--ll-glass-lens-filter, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+  -webkit-backdrop-filter: var(--ll-glass-lens-filter, var(--ll-glass-blur, var(--ll-material-blur))) !important;
+  box-shadow: none !important;
+  animation: none !important;
+}
+/* 内容与环带在各自绘制面前面，包裹层不创建新的合成边界。 */
+body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > :not(.menu-stickers-wrapper, .liuli-glass-highlight, .liuli-glass-depth) {
+  position: relative;
+  z-index: 4001;
+}
+body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > :is(.liuli-glass-highlight, .liuli-glass-depth) {
+  z-index: 4001;
+}
+body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > .menu-stickers-wrapper {
+  animation: none !important;
+}
+body > .q-context-menu.aio-right-click-menu:not(#ll):has(> .menu-stickers-wrapper > .menu-stickers) > .menu-stickers-wrapper > .menu-stickers {
+  z-index: 4002;
 }
 
 /* 浮层色调：选了「深色」就把弹层里的文字/图标切成浅色，选了「浅色」就切成
- * 深色，避免深色玻璃上仍是深色文字看不清。变量写在浮层容器上，随继承生效。 */
-body[data-ll-glass-tint='dark'] :is(.q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-popup__main, .q-popup__modal, .form-modal, .q-pulldown-menu-wrapper, .pulldown-menu, .menu-stickers-panel, .handoff-menu, .q-float-card, .bar-more-menu-inner, .panel-container, .buddy-profile, .group-profile-card, .group-member-card, .mini-buddy, .editor-at-panel, .bot-panel-wrapper) {
+ * 深色，避免深色玻璃上仍是深色文字看不清。变量写在浮层容器上，随继承生效。
+ * 末尾的 :not(#ll) 是提特异性用的（0,1,1 → 1,1,2）：自动墨色那条规则列同一批类名，
+ * 只靠写在后面就会把用户显式选的深色 / 浅色压掉（2026-12-09 复核发现）。
+ * 现在显式 tint 一定赢，自动墨色只在 tint = brand（默认）时生效。 */
+body[data-ll-glass-tint='dark']:not(#ll) :is(.q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-popup__main, .q-popup__modal, .form-modal, .q-pulldown-menu-wrapper, .pulldown-menu, .menu-stickers-panel, .handoff-menu, .q-float-card, .bar-more-menu-inner, .more-menu, .panel-container, .buddy-profile, .group-profile-card, .group-member-card, .mini-buddy, .editor-at-panel, .bot-panel-wrapper, .q-popover, .el-popover, .driver-popover) {
   --ll-on-glass: #f3f6fa;
   --ll-on-glass-2: rgba(243, 246, 250, 0.8);
   --ll-on-glass-3: rgba(243, 246, 250, 0.62);
@@ -88,10 +199,92 @@ body[data-ll-glass-tint='dark'] :is(.q-context-menu, .q-context-sub-menu__contai
   --ll-tint-rgb: 243, 246, 250;
 }
 
-body[data-ll-glass-tint='light'] :is(.q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-popup__main, .q-popup__modal, .form-modal, .q-pulldown-menu-wrapper, .pulldown-menu, .menu-stickers-panel, .handoff-menu, .q-float-card, .bar-more-menu-inner, .panel-container, .buddy-profile, .group-profile-card, .group-member-card, .mini-buddy, .editor-at-panel, .bot-panel-wrapper) {
+body[data-ll-glass-tint='light']:not(#ll) :is(.q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-popup__main, .q-popup__modal, .form-modal, .q-pulldown-menu-wrapper, .pulldown-menu, .menu-stickers-panel, .handoff-menu, .q-float-card, .bar-more-menu-inner, .more-menu, .panel-container, .buddy-profile, .group-profile-card, .group-member-card, .mini-buddy, .editor-at-panel, .bot-panel-wrapper, .q-popover, .el-popover, .driver-popover) {
   --ll-on-glass: #1b2027;
   --ll-on-glass-2: rgba(27, 32, 39, 0.78);
   --ll-on-glass-3: rgba(27, 32, 39, 0.6);
   --ll-on-glass-rgb: 27, 32, 39;
   --ll-tint-rgb: 27, 32, 39;
+}
+
+/* 浮层：直接复用面板材质，明暗两种模式同一条规则（2026-12-09 第四版，真机确认前不提交）
+ * 面板（.container-sidebar / .recent-contact）由 index.js 写
+ *   background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill)) + backdrop-filter: var(--ll-glass-blur)
+ * 浮层用同一套，不另配底色、不挂 data-liuli-dark 门槛（深色模式以前完全没有这条，
+ * 13% 亚克力叠亮壁纸时浮层会比面板亮一档）。正文墨色由 index.js 的 syncPopupInk() 决定：
+ * 它把「fill × 亚克力 + (1 − fill) × 壁纸平均色」当成预测绘制色，深墨 / 浅字各算一遍
+ * WCAG 对比度取高的那个，写进 --ll-popup-ink-rgb。
+ * 实测（截图像素中位数，8 组 = 明暗 × 4 张壁纸）：8 个浮层与面板的材质参数逐条一致；
+ * 像素差在本夹具里是 (0,0,0)（每个元素各画自己的 --ll-noise，平铺相位相同），
+ * 复核夹具量到 1–9 级，主因是噪声平铺相位（本夹具关掉噪声会让中位数移动 1–4 级）。
+ * 青壁纸 8.86 / 深壁纸 11.21 / 亮白壁纸 13.89 / 中灰壁纸 5.15（浅色主题），
+ * 深色主题对应 7.07 / 15.07 / 11.18 / 4.00。
+ * 已知下限：中灰壁纸（灰 116–129）时 13% 玻璃两种墨最多只到 ~4.1，深色主题实测 4.00 < 4.5；
+ * 带 .q-dialog-modal（36% 黑）遮罩的对话框卡片另算一套墨色（--ll-popup-ink-scrim-rgb）后为
+ * 4.41 / 4.62 / 6.45 / 4.86 / 5.18 / 7.34 / 12.53 / 16.48，只剩浅色主题×青壁纸 4.41 略低于 4.5。
+ * 这两处要过 4.5 只能抬这一层的不透明度，那等于改材质。按 2026-12-09 的决定：
+ * 全部保持与面板一致、不抬不透明度；以下两处为已知下限，不再单独处理。
+ * 带遮罩的对话框卡片另有一套墨色（--ll-popup-ink-scrim-rgb），见本文件末尾那条规则。 */
+body
+  :is(
+    .q-context-menu, .q-context-sub-menu__container, .q-menu, .q-dialog-main, .q-dialog,
+    .q-popup__main, .q-popup__modal, .form-modal, .q-tooltips__content, .q-tooltips-v2,
+    .sidebar-tooltips__content, .q-notification, .q-color-picker, .q-pulldown-menu-wrapper,
+    .pulldown-menu, .mini-buddy, .mini-group, .buddy-profile, .group-profile-card,
+    .group-member-card, .finger-memo-dialog, .menu-stickers-panel, .menu-stickers,
+    .editor-at-panel, .editor-qqface-short-panel, .expression-panel .sticker-panel,
+    .expression-panel > *:not(:empty), .bot-panel-wrapper, .handoff-menu, .q-float-card,
+    .aio .panel-container, .bar-more-menu-inner, .more-menu,
+    .q-popover, .el-popover, .driver-popover
+  ) {
+  --ll-menu-bg: rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)));
+  --ll-float-blur: var(--ll-glass-blur, var(--ll-material-blur));
+  --ll-on-glass: rgb(var(--ll-popup-ink-rgb, 27, 32, 39));
+  --ll-on-glass-rgb: var(--ll-popup-ink-rgb, 27, 32, 39);
+  --ll-on-glass-2: rgba(var(--ll-popup-ink-rgb, 27, 32, 39), 0.78);
+  --ll-on-glass-3: rgba(var(--ll-popup-ink-rgb, 27, 32, 39), 0.6);
+  --ll-tint-rgb: var(--ll-popup-ink-rgb, 27, 32, 39);
+}
+
+/* 对话框卡片：底下是 .q-dialog-modal（layout.css:1856 的 rgba(--ll-scrim-rgb, 0.36) 黑遮罩），
+ * 卡片实际画出来的底色 = fill × 亚克力 + (1 − fill) × 0.64 × 壁纸，比上面那套按壁纸算的
+ * 预测色暗一档，所以墨色换成 index.js 里按遮罩另算的 --ll-popup-ink-scrim-rgb。
+ * 只换墨色，材质不动（仍与面板同一套）。 */
+body .q-dialog > .q-dialog-main {
+  --ll-on-glass: rgb(var(--ll-popup-ink-scrim-rgb, var(--ll-popup-ink-rgb, 27, 32, 39)));
+  --ll-on-glass-rgb: var(--ll-popup-ink-scrim-rgb, var(--ll-popup-ink-rgb, 27, 32, 39));
+  --ll-on-glass-2: rgba(var(--ll-popup-ink-scrim-rgb, var(--ll-popup-ink-rgb, 27, 32, 39)), 0.78);
+  --ll-on-glass-3: rgba(var(--ll-popup-ink-scrim-rgb, var(--ll-popup-ink-rgb, 27, 32, 39)), 0.6);
+  --ll-tint-rgb: var(--ll-popup-ink-scrim-rgb, var(--ll-popup-ink-rgb, 27, 32, 39));
+}
+
+/* 侧栏左下「更多」弹层（.more-menu，行是 .more-h-menu-item / .func-menu-label ——
+ * 见 renderer/qq.js:232-262 对真机的查询）。2026-12-09 真机截图：深色模式下它是亮青底 +
+ * QQ 原生白字，和周围不是同一块料。根因是它一条材质规则都没命中：layout.css 只认
+ * .q-context-menu:not(.is-pure)（纯菜单有窄白名单），liuli.css:418 那条 .q-context-menu 的
+ * 品牌色厚底也不一定罩得住它，剩下的就是壁纸直接透出来。
+ * 这里给面板同一套：同一 fill、同一 blur，墨色走 --ll-popup-ink-rgb（显式 tint 仍优先）。 */
+body .more-menu:not(#ll):not(:is(.q-context-menu, .q-popover, .el-popover, .driver-popover)) {
+  background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  border: none !important;
+  border-radius: var(--ll-radius) !important;
+  box-shadow: var(--ll-float-shadow, var(--ll-shadow-float)) !important;
+  color: var(--ll-on-glass) !important;
+}
+/* 它若同时是 .q-context-menu，layout.css 会给 ::before 上第二层玻璃，这里只留本体那一层。 */
+body .more-menu:not(#ll):not(:is(.q-context-menu, .q-popover, .el-popover, .driver-popover))::before {
+  content: none !important;
+}
+/* 行文字：QQ 会在行/标签上写自己的正文色，深色主题下是白的。只点这两个真机类名，不用宽泛选择器。 */
+body .more-menu:not(#ll) :is(.func-menu-label, .more-h-menu-item) {
+  color: var(--ll-on-glass) !important;
+}
+
+/* 弹层行文字：QQ 会在行上写自己的正文色（深色主题是白的）。只点真机行/标签类名，
+ * 作用域限在这几个浮层容器内，不碰图标 / 开关 / 角标 / 链接（上一轮「按钮多一层遮罩」就是选择器太宽）。 */
+body :is(.q-context-menu, .q-popover, .el-popover, .driver-popover, .more-menu)
+  :is(.q-context-menu-item, .more-h-menu-item, .func-menu-label, [role='menuitem'], li) {
+  color: var(--ll-on-glass) !important;
 }

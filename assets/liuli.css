@@ -415,14 +415,21 @@ a,
  * 7. 弹层
  * ════════════════════════════════════════════════════════════ */
 
+/* 2026-12-09 21:1x：原先这里铺的是 rgba(--ll-acrylic-high, --ll-glass-popup-fill ≈ 0.75)
+ * 的品牌色厚底，任何带了这五个类名、又没被 layout.css 那两条（:not(.is-pure) / 窄白名单）
+ * 接住的容器都会被铺成亮青底 + QQ 原生白字（真机截图：侧栏左下「更多」菜单）。
+ * 按用户原话「把侧栏颜色的代码直接拿过来用」改成面板同一套，不另配比例：
+ *   var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)))
+ *   + backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur))
+ * 与 liquid-glass.css 的浮层规则、index.js 写给 .container-sidebar / .recent-contact 的完全一致。 */
 .q-context-menu,
 .q-dialog,
 .q-popover,
 .el-popover,
 .driver-popover {
-  background: rgba(var(--ll-acrylic-high), var(--ll-glass-popup-fill, 0.94)) !important;
-  backdrop-filter: var(--ll-glass-popup-blur, blur(28px) saturate(1.8)) !important;
-  -webkit-backdrop-filter: var(--ll-glass-popup-blur, blur(28px) saturate(1.8)) !important;
+  background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity))) !important;
+  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
+  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur)) !important;
   border-radius: var(--ll-radius) !important;
   box-shadow: var(--ll-shadow-float) !important;
 }

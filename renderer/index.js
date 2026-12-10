@@ -139,6 +139,263 @@
       new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ['window-name'] });
     }
   }
+  // 壁纸平均色（0–255），浮层墨色用。null = 还没采样到 / 读不出来，
+  // 这时 syncPopupInk 走「最坏情况」回退，绝不拿一个假壁纸当真值去选墨。
+  let wallpaperAvg = null;
+  let wallpaperAvgWarned = false;
+  // 把画布上的壁纸缩略图取平均色。getImageData 在跨源图片 / 画布被限制时会抛 SecurityError：
+  // 这里不吞异常——置 null、警告一次，墨色回退到最坏情况，取色与壁纸渲染不受影响。
+  function sampleWallpaperAverage(ctx, w, h) {
+    try {
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let sr = 0, sg = 0, sb = 0, n = 0;
+      for (let i = 0; i < data.length; i += 4 * 16) {
+        sr += data[i]; sg += data[i + 1]; sb += data[i + 2];
+        n++;
+      }
+      if (!n) {
+        wallpaperAvg = null;
+        return null;
+      }
+      wallpaperAvg = { r: sr / n, g: sg / n, b: sb / n };
+      return wallpaperAvg;
+    } catch (e) {
+      wallpaperAvg = null;
+      if (!wallpaperAvgWarned) {
+        wallpaperAvgWarned = true;
+        console.warn(
+          '[theme] 壁纸像素不可读（跨源或被画布限制），浮层墨色改用主题背景色估计（再不行才用最坏情况）：' +
+            ((e && e.message) || e)
+        );
+      }
+      return null;
+    }
+  }
+  // 浮层墨色：浮层与面板是同一套材质（fill × 亚克力叠在模糊后的壁纸上），
+  // 所以实际画出来的底色 = fill × 亚克力 + (1 − fill) × 底色（壁纸平均色）。
+  // 按这个「预测绘制色」挑深墨 / 浅字，而不是只看壁纸亮度——深色主题的暗亚克力
+  // 只占 13%，叠在亮壁纸上仍然偏亮，按壁纸亮度选墨会选错。两种墨都算一遍 WCAG 对比度，取高的。
+  // 壁纸均值未知时（还没采样到 / 跨源读不出）不做猜测：在整段可能的底色上扫一遍，
+  // 挑「最坏情况下对比度更高」的那种墨。
+  // ── 浮层背后「真实内容」的亮度 ────────────────────────────────────────────
+  // 2026-12-10 用户反馈：菜单压在聊天里的黑图上时，按壁纸均值预测底色会算成亮色、
+  // 于是选深墨，几乎看不见。真机实测（v13 dump）：聊天图是 appimg:// 协议，画到 canvas
+  // 后 getImageData 可读（4 张实测 luma 0.821 / 0.418 / 0.772 / 0.685），所以可以按图片
+  // 真实内容算亮度，不必猜。读不出来（跨源 / 画布受限）就返回 null，回退壁纸均值。
+  const POPUP_SAMPLE_TARGETS = [
+    '.q-context-menu', '.q-dialog-main', '.q-popup__main', '.q-popup__modal',
+    '.form-modal', '.q-menu', '.pulldown-menu', '.q-pulldown-menu-wrapper',
+    '.menu-stickers-panel', '.menu-stickers', '.sticker-panel', '.expression-panel-inner'
+  ].join(', ');
+  const contentLumaCache = new Map(); // 'TAG|src|WxH' -> 0..1 / null
+  function imageLuma(el) {
+    const src = String(el.currentSrc || el.src || '');
+    const w = el.naturalWidth || el.videoWidth || 0;
+    const h = el.naturalHeight || el.videoHeight || 0;
+    if (!w || !h) return null;
+    const key = el.tagName + '|' + src + '|' + w + 'x' + h;
+    if (contentLumaCache.has(key)) return contentLumaCache.get(key);
+    let value = null;
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = 8;
+      cv.height = 8;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(el, 0, 0, 8, 8);
+      const d = ctx.getImageData(0, 0, 8, 8).data;
+      let sum = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        n++;
+      }
+      value = n ? sum / n / 255 : null;
+    } catch (e) {
+      value = null;
+    }
+    if (contentLumaCache.size > 64) contentLumaCache.clear();
+    contentLumaCache.set(key, value);
+    return value;
+  }
+  // 一层元素能贡献的底色亮度：图片/视频按内容算，纯色块按颜色算，其余不参与。
+  function paintLuma(node) {
+    if (!node || node.nodeType !== 1) return null;
+    const tag = node.tagName;
+    if (tag === 'IMG' || tag === 'VIDEO') return imageLuma(node);
+    let cs;
+    try { cs = getComputedStyle(node); } catch (e) { return null; }
+    const m = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor || '');
+    if (!m) return null;
+    const parts = m[1].split(',').map(v => parseFloat(v));
+    const a = parts.length > 3 ? Number(parts[3]) : 1;
+    if (!Number.isFinite(a) || a < 0.35) return null;
+    const l = (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255;
+    return Number.isFinite(l) ? l : null;
+  }
+  // 在浮层的四个采样点向下找第一层「有内容」的元素，取平均亮度。
+  function sampleBackdropLuma() {
+    const popups = [];
+    try {
+      document.querySelectorAll(POPUP_SAMPLE_TARGETS).forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 60 || r.height < 30 || r.bottom <= 0 || r.top >= innerHeight) return;
+        let z = 0;
+        try { z = Number(getComputedStyle(el).zIndex) || 0; } catch (e) {}
+        popups.push({ el, z, order: popups.length });
+      });
+    } catch (e) { return null; }
+    if (!popups.length) return null;
+    // 取「最上面那一层」当背板参考：先比 z-index，再比文档顺序。
+    // 之前按「文档顺序最后一个」取，表情回应行（position:relative）会把同一批里
+    // 压在黑图上的操作菜单挤掉，墨色于是被亮底那一侧带偏。
+    popups.sort((a, b) => a.z - b.z || a.order - b.order);
+    const target = popups[popups.length - 1].el;
+    const r = target.getBoundingClientRect();
+    const pts = [
+      [r.left + r.width * 0.5, r.top + Math.min(r.height * 0.5, 120)],
+      [r.left + r.width * 0.25, r.top + r.height * 0.6],
+      [r.left + r.width * 0.75, r.top + r.height * 0.6],
+      [r.left + r.width * 0.5, r.top + Math.min(24, r.height * 0.2)]
+    ];
+    let sum = 0, n = 0;
+    for (const p of pts) {
+      let stack = [];
+      try { stack = document.elementsFromPoint(p[0], p[1]) || []; } catch (e) { continue; }
+      for (const node of stack) {
+        if (node === target || target.contains(node)) continue;
+        const l = paintLuma(node);
+        if (l !== null) { sum += l; n++; break; }
+      }
+    }
+    return n ? sum / n : null;
+  }
+  const POPUP_INK_DARK = [27, 32, 39];
+  const POPUP_INK_LIGHT = [243, 246, 250];
+  // .q-dialog-modal 的遮罩在 assets/layout.css:1856 是 rgba(var(--ll-scrim-rgb), 0.36)；
+  // 改这里必须同步那一行（两处各写一份，没有抽象）：
+  // 它在壁纸和玻璃之间，所以只压底色，不压亚克力那 13%。
+  const DIALOG_SCRIM = 0.36;
+  function syncPopupInk() {
+    const b = document.body;
+    if (!b) return null;
+    const parseRgb = str => {
+      const m = /(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/.exec(str || '');
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    };
+    const acrylic = parseRgb(b.style.getPropertyValue('--ll-acrylic')) || [150, 150, 150];
+    let fill = Number(b.style.getPropertyValue('--ll-glass-fill'));
+    if (!Number.isFinite(fill) || fill <= 0) fill = Number(b.style.getPropertyValue('--ll-material-opacity'));
+    if (!Number.isFinite(fill) || fill <= 0) fill = 0.5;
+    fill = Math.max(0, Math.min(1, fill));
+    const channel = v => {
+      const s = Math.max(0, Math.min(1, v / 255));
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    const lum = c => 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+    const ratio = (fg, bg) => {
+      const la = lum(fg), lb = lum(bg);
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+    const paintedFrom = backdrop => [0, 1, 2].map(i => fill * acrylic[i] + (1 - fill) * backdrop[i]);
+    const bestInk = painted => {
+      const cDark = ratio(POPUP_INK_DARK, painted);
+      const cLight = ratio(POPUP_INK_LIGHT, painted);
+      return cDark >= cLight
+        ? { ink: POPUP_INK_DARK, contrast: cDark }
+        : { ink: POPUP_INK_LIGHT, contrast: cLight };
+    };
+    // 壁纸未知：扫 0–maxBackdrop 的灰阶底色，取「最坏情况对比度更高」的墨。
+    const safeInk = maxBackdrop => {
+      let best = null;
+      for (const ink of [POPUP_INK_DARK, POPUP_INK_LIGHT]) {
+        let worst = Infinity;
+        let worstAt = 0;
+        for (let v = 0; v <= maxBackdrop; v += 4) {
+          const c = ratio(ink, paintedFrom([v, v, v]));
+          if (c < worst) {
+            worst = c;
+            worstAt = v;
+          }
+        }
+        if (!best || worst > best.contrast) best = { ink, contrast: worst, worstAt };
+      }
+      return best;
+    };
+    // 底色三级来源：真实壁纸均值 → 主题自身背景色（没壁纸时它本来就是底色；跨源读不出
+    // 壁纸时它是最接近的估计）→ 都拿不到才退回「全灰阶最坏情况」。
+    const parseHex = str => {
+      const m = /^#?([0-9a-fA-F]{6})$/.exec((str || '').trim());
+      if (!m) return null;
+      const h = m[1];
+      return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+    };
+    const known = !!(wallpaperAvg && Number.isFinite(wallpaperAvg.r));
+    const appBg = parseHex(b.style.getPropertyValue('--ll-app-bg'));
+    // 底色优先级：浮层背后真实内容（图片 / 纯色块）→ 壁纸均值 → 应用背景色 → 最坏情况。
+    // 内容采样只在浮层真的打开时才有值；没有浮层时行为和以前完全一样。
+    const contentLuma = sampleBackdropLuma();
+    const contentGray = contentLuma === null ? null : Math.round(contentLuma * 255);
+    const backdrop =
+      contentGray !== null
+        ? [contentGray, contentGray, contentGray]
+        : known
+          ? [wallpaperAvg.r, wallpaperAvg.g, wallpaperAvg.b]
+          : appBg;
+    const backdropSource =
+      contentGray !== null ? 'content' : known ? 'wallpaper' : appBg ? 'app-bg' : 'worst-case';
+    const normal = backdrop
+      ? Object.assign(bestInk(paintedFrom(backdrop)), { painted: paintedFrom(backdrop).map(v => Math.round(v)) })
+      : Object.assign(safeInk(255), { painted: null, safe: true });
+    // 带遮罩的对话框卡片：遮罩压在底色上，底色只剩 (1 − 0.36)。
+    const scrimBackdrop = backdrop ? backdrop.map(v => v * (1 - DIALOG_SCRIM)) : null;
+    const scrim = scrimBackdrop
+      ? Object.assign(bestInk(paintedFrom(scrimBackdrop)), {
+          painted: paintedFrom(scrimBackdrop).map(v => Math.round(v))
+        })
+      : Object.assign(safeInk(255 * (1 - DIALOG_SCRIM)), { painted: null, safe: true });
+    // 防抖：底色在亮 / 暗之间来回时墨色不能跳。当前墨仍达标（≥4.5）且新墨没有明显
+    // 更优（高出不到 1.2）时保持不动；只有真的看不清了才切。
+    const prevRaw = String(b.style.getPropertyValue('--ll-popup-ink-rgb') || '').replace(/\s+/g, '');
+    const prevInk =
+      prevRaw === '243,246,250' ? POPUP_INK_LIGHT : prevRaw === '27,32,39' ? POPUP_INK_DARK : null;
+    let chosen = normal;
+    if (prevInk && backdrop) {
+      const prevContrast = ratio(prevInk, paintedFrom(backdrop));
+      if (prevContrast >= 4.5 && normal.contrast < prevContrast + 1.2) {
+        chosen = { ink: prevInk, contrast: prevContrast, painted: normal.painted, kept: true };
+      }
+    }
+    b.style.setProperty('--ll-popup-ink-rgb', chosen.ink.join(', '));
+    b.style.setProperty('--ll-popup-ink-scrim-rgb', scrim.ink.join(', '));
+    const debug = {
+      fill,
+      acrylic,
+      knownWallpaper: known,
+      backdropSource,
+      contentLuma: contentLuma === null ? null : Number(contentLuma.toFixed(3)),
+      keptInk: !!chosen.kept,
+      painted: normal.painted,
+      ink: chosen.ink.join(', '),
+      contrast: Number(chosen.contrast.toFixed(2)),
+      scrimPainted: scrim.painted,
+      scrimInk: scrim.ink.join(', '),
+      scrimContrast: Number(scrim.contrast.toFixed(2)),
+      safe: !!normal.safe
+    };
+    return debug;
+  }
+  // 浮层打开 / 内容滚动 / 换会话之后重算墨色：节流 250ms，且只有真的存在浮层时才往下走。
+  let popupInkTimer = 0;
+  function schedulePopupInk() {
+    if (popupInkTimer) return;
+    popupInkTimer = setTimeout(() => {
+      popupInkTimer = 0;
+      try {
+        if (document.querySelector(POPUP_SAMPLE_TARGETS)) syncPopupInk();
+      } catch (e) {}
+    }, 250);
+  }
+  document.addEventListener('scroll', schedulePopupInk, true);
+  setInterval(schedulePopupInk, 600);
   function chromaticSourceFromCanvas(ctx, w, h) {
     let px;
     try {
@@ -193,7 +450,13 @@
   }
   function readImageMetadata(src) {
     const cached = imageMetadata.get(src);
-    if (cached?.source) return Promise.resolve(rememberImage(src, cached));
+    if (cached?.source) {
+      // 命中缓存也要把均值还原：壁纸 A→B→A 时不能还留着 B 的底色。
+      wallpaperAvg = cached.avg || null;
+      // 命中缓存也要重算墨色：壁纸换回旧图时均值刚被还原。
+      syncPopupInk();
+      return Promise.resolve(rememberImage(src, cached));
+    }
     if (pendingImages.has(src)) return pendingImages.get(src);
     const pending = (async () => {
       const img = new Image();
@@ -216,13 +479,28 @@
       let source = DEFAULT_SOURCE;
       if (ctx) {
         ctx.drawImage(img, 0, 0, size, size);
+        // 壁纸平均色（0–255）只给浮层墨色用；取色仍走下面的 chromaticSourceFromCanvas。
+        const avg = sampleWallpaperAverage(ctx, size, size);
         const picked = chromaticSourceFromCanvas(ctx, size, size);
         if (picked && chromaOf(picked) >= 24) source = picked;
       }
-      return rememberImage(src, { ratio, source });
+      const meta = rememberImage(src, { ratio, source, avg: wallpaperAvg });
+      // 采样完立刻重算墨色：首次加载、换壁纸、跨窗口同步都经过这里。
+      syncPopupInk();
+      return meta;
     })().finally(() => pendingImages.delete(src));
     pendingImages.set(src, pending);
     return pending;
+  }
+  // 只取壁纸平均色，不参与配色：自定义取色模式下浮层墨色仍然要知道壁纸是什么颜色。
+  async function sampleWallpaper() {
+    const src = loadWallpaperState().src || WALLPAPER;
+    if (!src) {
+      wallpaperAvg = null;
+      syncPopupInk();
+      return null;
+    }
+    return readImageMetadata(src);
   }
   async function extractSource() {
     const src = loadWallpaperState().src || WALLPAPER;
@@ -301,6 +579,8 @@
       '--ll-secondary-container': mcu.hexFromArgb(s.secondaryContainer),
       '--ll-on-secondary-container': mcu.hexFromArgb(s.onSecondaryContainer),
       '--ll-on-glass': mcu.hexFromArgb(s.onSurface),
+      // 浮层正文墨色不在这里定：浮层底色和面板同一套材质，要看「亚克力 × 壁纸」的
+      // 预测绘制色才准，由 syncPopupInk() 在变量落地后写入 --ll-popup-ink-rgb。
       '--ll-on-glass-rgb': rgbTriplet(mcu.hexFromArgb(s.onSurface)),
       '--ll-on-glass-2': glass2,
       '--ll-on-glass-2-rgb': rgbTriplet(glass2),
@@ -347,12 +627,21 @@
     const generation = ++paletteGeneration;
     const paletteSettings = llNormalizeSettings(llModeCfg);
     let source = DEFAULT_SOURCE;
-    try {
-      source = paletteSettings.colorSource === 'custom'
-        ? paletteSettings.customColor
-        : await extractSource();
-    } catch (e) {
-      source = DEFAULT_SOURCE;
+    if (paletteSettings.colorSource === 'custom') {
+      // 自定义取色只决定配色，不决定浮层透出来的底色：墨色仍要看壁纸，所以照样采样。
+      // 采样失败（图解码失败 / 跨源）时保留自定义色，不能让配色跟着挂掉。
+      source = paletteSettings.customColor;
+      try {
+        await sampleWallpaper();
+      } catch (e) {
+        console.warn('[theme] 自定义取色下的壁纸采样失败：' + ((e && e.message) || e));
+      }
+    } else {
+      try {
+        source = await extractSource();
+      } catch (e) {
+        source = DEFAULT_SOURCE;
+      }
     }
     if (generation !== paletteGeneration) return;
     const mcu = window.LiuliMCU;
@@ -371,6 +660,8 @@
       if (vars[k] === null) body.style.removeProperty(k);
       else body.style.setProperty(k, vars[k]);
     }
+    // --ll-acrylic 刚落地，墨色要按这个新值重算一次（浮层实际画出来的底色取决于它）。
+    syncPopupInk();
     body.dataset.liuliSource = source;
     body.dataset.liuliColorSource = paletteSettings.colorSource;
     body.toggleAttribute('data-liuli-other-solid', vars['--ll-bubble-other'] != null);
@@ -1307,6 +1598,8 @@
       }
       delete b.dataset.llGlassTint;
     }
+    // --ll-glass-fill / --ll-material-opacity 变了，浮层绘制底色跟着变，墨色重算。
+    syncPopupInk();
     llApplyGlass();
     llApplySelectionGlass();
     syncBubbleWidth();
@@ -1379,13 +1672,26 @@
       }
     }, 60);
   }
-  /* 选中会话的玻璃药丸：只在主窗口生效（设置窗 / 独立聊天窗没有会话列表）。
+  /* 选中会话的玻璃药丸：哪个窗口里有会话列表，就在哪个窗口生效——
+   * 主窗口有，拖出来的独立聊天窗（#/chat，scope=aux）也有；设置窗 / 迷你窗没有列表。
+   * 门槛看 DOM 不看 scope：判到列表容器 + 已渲染的行就启用。
+   * 选中行与几何不在这里卡（启动瞬间可能还没有选中态，卡死会让药丸永远不出现），
+   * 交给 selection-glass 的 measure() 兜底：找不到行就返回 false，不会硬造药丸。
    * 跟着液态玻璃总开关走，不单独加设置项。 */
+  function llSelectionGlassWanted() {
+    try {
+      const list = document.querySelector('.recent-contact');
+      if (!list) return false;
+      return !!list.querySelector('.recent-contact-item');
+    } catch (e) {
+      return false;
+    }
+  }
   function llApplySelectionGlass() {
     const api = window.__liuliSelectionGlass;
     if (!api || !document.body) return;
     try {
-      const on = document.body.dataset.liuliScope === 'main' && llModeCfg.liquidGlass !== false;
+      const on = llModeCfg.liquidGlass !== false && llSelectionGlassWanted();
       api.apply({ enabled: on });
     } catch (e) {}
   }
@@ -5224,6 +5530,9 @@
       });
     }
     renderWallpaper(st, 'user');
+    // 墨色完全依赖壁纸均值：换壁纸后立刻按新图重算（比例已缓存时不会触发上面的
+    // primeImageRatio，所以这里显式走一遍采样；readImageMetadata 命中缓存也会重算）。
+    sampleWallpaper().catch(function () {});
     refreshWallpaperPreview();
     if (!saved.ok) {
       toast('壁纸保存失败：' + saved.error + '（仅本次生效，重启后可能丢失）');
