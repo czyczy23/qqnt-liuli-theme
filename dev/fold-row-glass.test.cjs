@@ -10,7 +10,8 @@ const {
   chooseArrow,
   normalizeLabel,
   isLabel,
-  isCollapsedLabel
+  isCollapsedLabel,
+  barState
 } = require('../renderer/pin-row-glass.js');
 
 const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
@@ -91,6 +92,17 @@ test('折叠后的汇总行按会话行渲染，但不算「会话行里的预�
   assert.equal(chooseRow([{ ...summary, session: true }]), null);
   // 汇总行：session 传 false，仍要命中。
   assert.ok(chooseRow([{ ...summary, session: false }]));
+});
+
+test('折叠状态读 aria-expanded：两种状态是同一个节点', () => {
+  const bar = expanded => ({ getAttribute: name => (name === 'aria-expanded' ? expanded : null) });
+  assert.equal(barState(bar('true'), '折叠置顶聊天'), 'expanded');
+  assert.equal(barState(bar('false'), '折叠置顶聊天'), 'collapsed');
+  // 读不到属性时按文案判断，两种官方文案都要认。
+  const none = { getAttribute: () => null };
+  assert.equal(barState(none, '33个置顶聊天'), 'collapsed');
+  assert.equal(barState(none, '展开置顶聊天'), 'expanded');
+  assert.equal(barState(null, '折叠置顶聊天'), 'expanded');
 });
 
 test('头像是图片，不能顶掉右侧箭头', () => {

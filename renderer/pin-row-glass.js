@@ -23,6 +23,20 @@
   // 行高上限：折叠行的真实高度约 30-40px，超过这个数就说明爬到了列表容器。
   const MAX_ROW_HEIGHT = 64;
   const MIN_ROW_WIDTH = 80;
+  // 真实结构（2026-12-12 从本机 QQ 9.9.37-54395 的界面代码里读出，不是猜的类名）：
+  //   .pin-collapse-bar            折叠条本体：tabindex / aria-label / aria-expanded，键盘走 withKeys(enter)
+  //   .pin-collapse-bar__stuck-bg  粘住时垫在底下的背板（aria-hidden），属于背景层
+  //   .pin-collapse-bar__icon      左图标（unordered_list）
+  //   .pin-collapse-bar__text      文案：折叠置顶聊天 / 展开置顶聊天 / N 个置顶聊天
+  //   .pin-collapse-bar__arrow     右侧箭头，折叠时多一个 --down
+  // 两种状态是同一个元素：aria-expanded 与箭头方向变，节点不变。组件名
+  // RecentContactPinFoldBar / RecentContactPinList，外层粘在列表底部的是
+  // .recent-contact-list__pin-bar。
+  const BAR_SELECTOR = '.pin-collapse-bar';
+  const BAR_TEXT_SELECTOR = '.pin-collapse-bar__text';
+  const BAR_ARROW_SELECTOR = '.pin-collapse-bar__arrow';
+  const BAR_STUCK_BG_SELECTOR = '.pin-collapse-bar__stuck-bg';
+  const BAR_WRAPPER_SELECTOR = '.recent-contact-list__pin-bar';
   const OWNED_CLASSES = [SURFACE_CLASS, 'liuli-fold-row__rim', 'liuli-glass-highlight', 'liuli-glass-depth'];
 
   const state = {
@@ -52,6 +66,34 @@
    * 所以这类候选要单独放行，不能按「会话行里的预览文字」一并排除。 */
   function isCollapsedLabel(value) {
     return COLLAPSED_LABEL.test(normalizeLabel(value));
+  }
+
+  /* 折叠状态：优先读 QQ 写在折叠条上的 aria-expanded（两种状态同一个节点，这是唯一
+   * 可靠的状态位），读不到时按文案判断。纯判定，测试直接喂 { getAttribute } 假对象。 */
+  function barState(bar, text) {
+    const expanded = bar && typeof bar.getAttribute === 'function' ? bar.getAttribute('aria-expanded') : null;
+    if (expanded === 'true') return 'expanded';
+    if (expanded === 'false') return 'collapsed';
+    return isCollapsedLabel(text) ? 'collapsed' : 'expanded';
+  }
+
+  /* 按真实结构认那一条：.pin-collapse-bar 里取 __text 与 __arrow。
+   * 认不全就返回 null，由调用方撤掉装饰，不做二次猜测。 */
+  function fromBar(bar) {
+    if (!bar || typeof bar.querySelector !== 'function') return null;
+    const textEl = bar.querySelector(BAR_TEXT_SELECTOR) || (bar.childElementCount === 0 ? bar : null);
+    if (!textEl) return null;
+    const text = normalizeLabel(textEl.textContent);
+    const arrowEl = bar.querySelector(BAR_ARROW_SELECTOR) || null;
+    return {
+      row: bar,
+      label: textEl,
+      arrow: arrowEl,
+      // 箭头认不到时，行本身不算合格：宁可没有底板，也不把玻璃盖到别的控件上。
+      ok: !!arrowEl,
+      collapsed: barState(bar, text) === 'collapsed',
+      text
+    };
   }
 
   function visibleBox(node) {
@@ -230,6 +272,152 @@
     state.rimKey = '';
   }
 
+  /* ------------------------------------------------------------------
+   * 结构探针：只在诊断导出时调用一次，给下一次判断提供真实数字。
+   * 采集内容：折叠条 / 它的父链 / QQ 自己的背板 / 底板的盒子与层序 / 最近的滚动容器 /
+   * 行的上下 1px 外侧命中的元素 / 一次 scrollTop+120 前后行与底板的位移（读完立刻还原）。
+   * 不做装饰，不改样式，只在 scrollTest 里临时写一次 scrollTop 并在 finally 还原。
+   * ------------------------------------------------------------------ */
+
+  function rectOf(node) {
+    const box = node && node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+    if (!box) return null;
+    return {
+      x: Math.round(box.left * 10) / 10,
+      y: Math.round(box.top * 10) / 10,
+      w: Math.round(box.width * 10) / 10,
+      h: Math.round(box.height * 10) / 10
+    };
+  }
+
+  function classOf(node) {
+    const value = node && node.className;
+    if (typeof value === 'string') return value;
+    if (value && typeof value.baseVal === 'string') return value.baseVal;
+    return '';
+  }
+
+  function nodeInfo(node) {
+    if (!node || node.nodeType !== 1) return null;
+    const css = getComputedStyle(node);
+    return {
+      tag: String(node.tagName || '').toLowerCase(),
+      cls: classOf(node),
+      rect: rectOf(node),
+      position: css.position,
+      top: css.top,
+      bottom: css.bottom,
+      display: css.display,
+      overflow: css.overflow,
+      transform: css.transform === 'none' ? 'none' : 'set',
+      zIndex: css.zIndex,
+      bg: css.backgroundColor,
+      shadow: css.boxShadow === 'none' ? 'none' : css.boxShadow,
+      radius: css.borderTopLeftRadius,
+      backdrop: css.backdropFilter || css.webkitBackdropFilter || 'none',
+      ro: typeof node.getAttribute === 'function' ? node.getAttribute('aria-expanded') : null
+    };
+  }
+
+  function scrollParent(node) {
+    for (let cur = node && node.parentElement; cur; cur = cur.parentElement) {
+      const css = getComputedStyle(cur);
+      if (/(auto|scroll|overlay)/.test(css.overflowY) && cur.scrollHeight > cur.clientHeight + 1) return cur;
+    }
+    return null;
+  }
+
+  function chainOf(node, root) {
+    const out = [];
+    for (let cur = node; cur && cur !== root && out.length < 8; cur = cur.parentElement) {
+      out.push(nodeInfo(cur));
+    }
+    out.push(nodeInfo(root));
+    return out;
+  }
+
+  function edgeHit(node, side, ratio) {
+    const box = node.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    const x = box.left + box.width * ratio;
+    const y = side === 'top' ? box.top - 1 : box.bottom + 1;
+    const stack = document.elementsFromPoint(x, y) || [];
+    return stack.slice(0, 3).map(el => ({
+      tag: String(el.tagName || '').toLowerCase(),
+      cls: classOf(el),
+      id: el.id || ''
+    }));
+  }
+
+  function scrollTest(row) {
+    const surface = row.querySelector(':scope > .' + SURFACE_CLASS);
+    const scroller = scrollParent(row);
+    const read = () =>({
+      row: rectOf(row),
+      surface: surface ? rectOf(surface) : null,
+      scrollTop: scroller ? Math.round(scroller.scrollTop) : null
+    });
+    const before = read();
+    let after = null;
+    if (scroller) {
+      const original = scroller.scrollTop;
+      try {
+        scroller.scrollTop = original + 120;
+        after = read();
+      } catch (e) {
+        after = null;
+      } finally {
+        try {
+          scroller.scrollTop = original;
+        } catch (e) {}
+      }
+    }
+    return {
+      scroller: scroller
+        ? { cls: classOf(scroller), rect: rectOf(scroller), scrollHeight: Math.round(scroller.scrollHeight), clientHeight: Math.round(scroller.clientHeight) }
+        : null,
+      before,
+      after,
+      rowDelta: after && before.row ? Math.round((after.row.y - before.row.y) * 10) / 10 : null,
+      plateDelta: after && before.surface && after.surface ? Math.round((after.surface.y - before.surface.y) * 10) / 10 : null
+    };
+  }
+
+  function probe() {
+    const out = { at: Date.now(), state: state.last };
+    const root = listRoot();
+    if (!root) {
+      out.reason = 'no-root';
+      return out;
+    }
+    const bar = root.querySelector(BAR_SELECTOR);
+    out.mode = state.last && state.last.mode ? state.last.mode : null;
+    out.root = nodeInfo(root);
+    out.barCount = root.querySelectorAll(BAR_SELECTOR).length;
+    if (!bar) {
+      out.reason = 'no-bar';
+      return out;
+    }
+    out.bar = nodeInfo(bar);
+    out.chain = chainOf(bar, root);
+    const stuck = bar.querySelector(BAR_STUCK_BG_SELECTOR);
+    out.stuckBg = stuck ? nodeInfo(stuck) : null;
+    out.text = nodeInfo(bar.querySelector(BAR_TEXT_SELECTOR));
+    out.arrow = nodeInfo(bar.querySelector(BAR_ARROW_SELECTOR));
+    const surface = bar.querySelector(':scope > .' + SURFACE_CLASS);
+    out.surface = surface ? nodeInfo(surface) : null;
+    out.edges = {
+      top: [0.15, 0.5, 0.85].map(r => ({ ratio: r, hits: edgeHit(bar, 'top', r) })),
+      bottom: [0.15, 0.5, 0.85].map(r => ({ ratio: r, hits: edgeHit(bar, 'bottom', r) }))
+    };
+    try {
+      out.scroll = scrollTest(bar);
+    } catch (e) {
+      out.scroll = { error: String((e && e.message) || e) };
+    }
+    return out;
+  }
+
   function sync() {
     state.frame = 0;
     const root = listRoot();
@@ -247,45 +435,80 @@
       return state.last;
     }
 
-    const labels = [];
-    for (const node of root.querySelectorAll('*')) {
-      if (node.childElementCount) continue;
-      const text = normalizeLabel(node.textContent);
-      if (!isLabel(text)) continue;
-      // 会话行里的预览文字一律排除；折叠后的汇总行本身就是一条会话行，单独放行。
-      if (node.closest('.recent-contact-item') && !isCollapsedLabel(text)) continue;
-      const box = visibleBox(node);
-      if (!box) continue;
-      labels.push({ node, box, collapsed: isCollapsedLabel(text) });
+    // 一、真实结构优先：QQ 的折叠条是 .pin-collapse-bar，两种状态同一个节点。
+    const bars = [];
+    for (const node of root.querySelectorAll(BAR_SELECTOR)) {
+      if (visibleBox(node)) bars.push(node);
     }
-    if (labels.length !== 1) {
+    let found = null;
+    let mode = '';
+    if (bars.length > 1) {
+      // 真出现两条就说明结构变了，这时候不猜是哪一条。
       dropRow();
-      state.last = { rows: labels.length, reason: labels.length ? 'ambiguous' : 'missing' };
+      state.last = { rows: bars.length, reason: 'ambiguous-bar' };
+      return state.last;
+    }
+    if (bars.length === 1) {
+      found = fromBar(bars[0]);
+      mode = 'selector';
+    } else {
+      // 二、兜底：按完整文案匹配。类名将来变了，这一路仍然能认出那一行。
+      const labels = [];
+      for (const node of root.querySelectorAll('*')) {
+        if (node.childElementCount) continue;
+        const text = normalizeLabel(node.textContent);
+        if (!isLabel(text)) continue;
+        // 会话行里的预览文字一律排除；折叠后的汇总行本身就是一条会话行，单独放行。
+        if (node.closest('.recent-contact-item') && !isCollapsedLabel(text)) continue;
+        const box = visibleBox(node);
+        if (!box) continue;
+        labels.push({ node, box, collapsed: isCollapsedLabel(text) });
+      }
+      if (labels.length !== 1) {
+        dropRow();
+        state.last = { rows: labels.length, reason: labels.length ? 'ambiguous' : 'missing' };
+        return state.last;
+      }
+      const fallbackLabel = labels[0].node;
+      const fallbackRow = rowFromLabel(fallbackLabel, rootBox, labels[0].collapsed === true);
+      const fallbackArrow = arrowOf(fallbackRow, normalizeLabel(fallbackLabel.textContent));
+      found = {
+        row: fallbackRow,
+        label: fallbackLabel,
+        arrow: fallbackArrow ? fallbackArrow.node : null,
+        ok: !!fallbackArrow,
+        collapsed: labels[0].collapsed === true,
+        text: normalizeLabel(fallbackLabel.textContent)
+      };
+      mode = 'text';
+    }
+
+    if (!found || !found.ok) {
+      dropRow();
+      state.last = { rows: bars.length, mode: mode || 'none', reason: found ? 'no-arrow' : 'no-bar' };
       return state.last;
     }
 
-    const labelEl = labels[0].node;
-    const row = rowFromLabel(labelEl, rootBox, labels[0].collapsed === true);
+    const { row, label: labelEl, arrow: arrowNode, collapsed } = found;
     const rowBox = visibleBox(row);
-    if (!rowBox) {
+    const labelBox = visibleBox(labelEl);
+    const arrowBox = visibleBox(arrowNode);
+    if (!rowBox || !labelBox || !arrowBox) {
       dropRow();
-      state.last = { rows: 1, reason: 'row-hidden' };
+      state.last = { rows: 1, mode, reason: 'row-hidden' };
       return state.last;
     }
-    const arrow = arrowOf(row, normalizeLabel(labelEl.textContent));
-    const collapsed = labels[0].collapsed === true;
     const chosen = chooseRow([
       {
         rect: rowBox,
-        textRect: labels[0].box,
-        arrowRect: arrow ? arrow.rect : null,
-        // 折叠后的汇总行按会话行渲染，不能因此被「会话行」这一条排除。
-        session: !!row.closest('.recent-contact-item') && !collapsed
+        textRect: labelBox,
+        arrowRect: arrowBox,
+        session: false
       }
     ]);
     if (!chosen) {
       dropRow();
-      state.last = { rows: 1, reason: arrow ? 'row-rejected' : 'no-arrow' };
+      state.last = { rows: 1, mode, reason: 'row-rejected' };
       return state.last;
     }
 
@@ -293,14 +516,14 @@
       dropRow();
       state.row = row;
       state.label = labelEl;
-      state.arrow = arrow.node;
+      state.arrow = arrowNode;
       row.setAttribute(ROW_ATTR, '1');
       // 只在行本身撑不出定位上下文时才接管；sticky/fixed 属于 QQ 的官方定位，
       // 顶掉它就会改掉这一行停在哪、怎么跟手。
       row.removeAttribute(ANCHOR_ATTR);
       if (getComputedStyle(row).position === 'static') row.setAttribute(ANCHOR_ATTR, '1');
       labelEl.setAttribute(LABEL_ATTR, '1');
-      arrow.node.classList.add(ARROW_CLASS);
+      arrowNode.classList.add(ARROW_CLASS);
     }
     ensureSurface(row);
     if (typeof window.__llSyncFoldRowInk === 'function') {
@@ -310,11 +533,15 @@
     }
     state.last = {
       rows: 1,
+      mode,
       kind: collapsed ? 'collapsed' : 'fold',
+      expanded: row.getAttribute === undefined ? null : row.getAttribute('aria-expanded'),
       label: LABELS.includes(normalizeLabel(labelEl.textContent)) ? normalizeLabel(labelEl.textContent) : '',
       height: Math.round(rowBox.height),
       width: Math.round(rowBox.width),
-      arrowTag: String(arrow.node.tagName).toLowerCase()
+      arrowTag: String(arrowNode.tagName).toLowerCase(),
+      stuckBg: !!(row.querySelector && row.querySelector(BAR_STUCK_BG_SELECTOR)),
+      wrapper: !!(row.closest && row.closest(BAR_WRAPPER_SELECTOR))
     };
     return state.last;
   }
@@ -382,7 +609,8 @@
       chooseArrow,
       normalizeLabel,
       isLabel,
-      isCollapsedLabel
+      isCollapsedLabel,
+      barState
     };
     }
     return;
@@ -403,7 +631,9 @@
     MIN_ROW_WIDTH,
     chooseRow,
     chooseArrow,
-    isCollapsedLabel
+    isCollapsedLabel,
+    barState,
+    probe
   };
   const previous = window.__liuliFoldRow;
   previous?.dispose?.();
@@ -411,6 +641,8 @@
 
   // 主题其它模块（index.js 的取色同步）用这两个钩子读状态，不直接触碰 DOM。
   window.__llFoldRowState = () => state.last;
+  // 诊断导出用：一次调用返回折叠条的真实结构、层序与一次滚动前后的位移。
+  window.__llFoldRowProbe = probe;
 
   schedule();
   // 会话列表在 QQ 路由切换后才出现，这里只在启动阶段补几次，之后靠 MutationObserver。

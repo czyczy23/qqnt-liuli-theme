@@ -24,10 +24,18 @@
  * 的亚克力，采不到壁纸。这里照样声明面板那一档模糊——变量一旦被引擎写进透镜滤镜就
  * 与面板一致——但「底板背后没有壁纸可糊」这件事必须说清楚，不能把亚克力当成壁纸
  * 模糊来宣称。
+ * 真实结构（2026-12-12 从本机 QQ 9.9.37-54395 的界面代码里读出，不是猜的）：
+ *   待装饰的元素  .pin-collapse-bar（tabindex / aria-label / aria-expanded，键盘走 withKeys(enter)）
+ *   文案          .pin-collapse-bar__text（折叠置顶聊天 / 展开置顶聊天 / N 个置顶聊天）
+ *   箭头          .pin-collapse-bar__arrow（折叠时多一个 --down）
+ *   左图标        .pin-collapse-bar__icon
+ *   QQ 的背板     .pin-collapse-bar__stuck-bg（粘住时垫底，属于背景层，见下面「层序」）
+ *   外层粘底容器  .recent-contact-list__pin-bar
+ * 两种状态是同一个元素，节点不变、只换 aria-expanded 与箭头方向。
  * ============================================================ */
 
 body .recent-contact [data-liuli-fold-row='1'] {
-  /* 行自己建栈，底板是 z-index:0 的绝对层，不会跑到面板后面去。 */
+  /* 行自己建栈；底板是 z-index:1 的绝对层，压在 QQ 的背板之上、文字之下。 */
   isolation: isolate;
   /* 兜底墨色：取不到局部背景时沿用玻璃上的常规前景色，不猜深色或浅色。
    * 变量按主题惯例存 RGB 三元组（和 --ll-on-glass-rgb 一样），这里用 rgb() 消费，
@@ -43,15 +51,26 @@ body .recent-contact [data-liuli-fold-row='1'][data-liuli-fold-anchor='1'] {
 
 /* 文字和箭头留在底板上面：它们不是 backdrop 的一部分，不能被模糊吃掉。
  * 只碰行的直接子节点，不深入会话行的内部结构。 */
-body .recent-contact [data-liuli-fold-row='1'] > :not(.liuli-fold-row-surface) {
+body .recent-contact [data-liuli-fold-row='1'] > :not(.liuli-fold-row-surface):not(.pin-collapse-bar__stuck-bg) {
   position: relative !important;
-  z-index: 1 !important;
+  z-index: 2 !important;
+}
+
+/* 层序：QQ 的 .pin-collapse-bar__stuck-bg → 主题底板 → 图标/文案/箭头。
+ * 这块 __stuck-bg 是 QQ 给「折叠条粘在列表底部」垫的背板（aria-hidden，自带背景色），
+ * 属于背景层。.23/.24 的 lift 规则是「所有非底板子节点 position:relative + z-index:1」，
+ * 把它也一起顶到玻璃上面，于是 QQ 的背板压在玻璃上、并跟着抢定位上下文——用户看到的
+ * 行上下那两条暗边就是这个背板露在玻璃外面。这里把它留在背景层，既不抬它的 z-index，
+ * 也不改它的 position：它是什么定位方式仍然归 QQ。 */
+body .recent-contact [data-liuli-fold-row='1'] > .pin-collapse-bar__stuck-bg {
+  z-index: auto !important;
 }
 
 body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  /* 底板压在 QQ 自己的背板之上、文字之下，见下面「层序」那一段。 */
+  z-index: 1;
   pointer-events: none;
   box-sizing: border-box;
   border-radius: var(--ll-radius, 14px);
