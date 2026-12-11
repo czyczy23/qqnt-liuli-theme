@@ -63,7 +63,10 @@ const MENU = `<div class="q-context-menu" id="refMenu">
 
 const BASE_CSS = `
   html, body { margin: 0; height: 100%; background: transparent; }
-  #app { position: fixed; inset: 0; background-image: ${WALLPAPER}; }
+  /* 主题自己的 #app 有底色，壁纸必须画在 ::before 上才看得见（.25/.26 夹具同做法）。 */
+  #app { position: fixed; inset: 0; }
+  #app::before { content: ''; position: absolute; inset: 0; background-image: ${WALLPAPER}; background-size: cover; }
+  #app > * { position: relative; z-index: 1; }
   .recent-contact { width: 320px; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; }
   .contact-top-bar { height: 34px; display: flex; align-items: center; padding: 0 12px; font: 13px/1 system-ui; }
   .list-toggler { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -172,6 +175,9 @@ function meanColor(image, box) {
 
 async function renderIsolated(browser, kind, file) {
   const page = await browser.newPage({ viewport: { width: 400, height: 220 }, deviceScaleFactor: 1 });
+  // 两边都压在同一个「会话面板」上：真机上右键菜单也是浮在会话列表上方，
+  // 底板与菜单必须采同一块背板，否则比出来的只是背景差异。
+  const panel = `<div class="recent-contact" style="position:fixed;left:${BOX.x}px;top:${BOX.y}px;width:${BOX.w}px;height:${BOX.h}px"></div>`;
   const inner = kind === 'plate'
     ? `<div class="recent-contact" style="position:fixed;left:${BOX.x}px;top:${BOX.y}px;width:${BOX.w}px">
          <div class="pin-collapse-bar" id="foldBar" data-liuli-fold-row="1" role="button" tabindex="0" aria-expanded="false"
@@ -184,17 +190,18 @@ async function renderIsolated(browser, kind, file) {
             style="position:fixed;left:${BOX.x}px;top:${BOX.y}px;width:${BOX.w}px;height:${BOX.h}px;padding:0;box-sizing:border-box">
          <div class="q-context-menu-item" style="visibility:hidden">x</div>
        </div>`;
-  await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body data-liuli-dark="1"><div id="app"></div>${inner}</body></html>`);
+  await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body data-liuli-dark="1"><div id="app"></div>${panel}${inner}</body></html>`);
   await addTheme(page);
+  // 引擎对 .recent-contact 也会上透镜，两页都要跑，否则面板底色不同、比出来只是背景差。
+  await page.addScriptTag({ content: js('liquid-glass.js') });
+  await page.evaluate(() => {
+    window.LiuliGlass.apply({ enabled: true, strength: 44, edge: 28, dispersion: 0.55, depthEffect: true,
+      highlight: true, highlightAngle: 45, highlightFalloff: 1, ringWidth: 1, minSize: 20 });
+    window.LiuliGlass.refresh();
+  });
   if (kind === 'plate') {
-    await page.addScriptTag({ content: js('liquid-glass.js') });
     await page.addScriptTag({ content: js('fold-row-ink.js') });
     await page.addScriptTag({ content: js('pin-row-glass.js') });
-    await page.evaluate(() => {
-      window.LiuliGlass.apply({ enabled: true, strength: 44, edge: 28, dispersion: 0.55, depthEffect: true,
-        highlight: true, highlightAngle: 45, highlightFalloff: 1, ringWidth: 1, minSize: 20 });
-      window.LiuliGlass.refresh();
-    });
     await page.waitForFunction(() => !!document.querySelector('[data-liuli-fold-row="1"]'), null, { timeout: 20000 });
   }
   await page.waitForTimeout(250);
