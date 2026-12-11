@@ -66,6 +66,24 @@ body .recent-contact [data-liuli-fold-row='1'] > .pin-collapse-bar__stuck-bg {
   z-index: auto !important;
 }
 
+/* ------------------------------------------------------------------
+ * 底板上下那两条横贯列表的暗线（2026-12-12 两份实机证据）。
+ *
+ * .25 的 foldRow 探针在真机读到：这一行就是 div.pin-collapse-bar.recent-contact-list__pin-bar
+ * 本身（两个类名在同一个元素上），position:sticky / bottom:0 / z-index:100、
+ * border-radius:0px、background:rgba(0,0,0,0)，而它的 box-shadow 是两条 1px 内线：
+ *     rgb(63, 72, 74) 0px 1px 0px 0px inset, rgb(63, 72, 74) 0px -1px 0px 0px inset
+ * 这就是那两条黑线。底板与行同盒子（240×36 对 240×36）、填充只有 0.08 不透明，
+ * 1px 线隔着玻璃照样看得见；底板 14px 圆角让两端整段露出原色——实机特写上边缘 y=7、
+ * 下边缘 y=60 的圆角处亮度 65，中间被轮廓高光提亮是 140。
+ * 子节点 .pin-collapse-bar__stuck-bg 是 span、绝对定位、背景与阴影全透明，与暗线无关。
+ *
+ * 处理只停在这一层阴影上：尺寸、定位、层级、圆角一概不动，QQ 这两条分隔线不再绘制。
+ * 底板自己的 inset 1px 描边画在底板元素上，不受影响。 */
+body .recent-contact [data-liuli-fold-row='1'] {
+  box-shadow: none !important;
+}
+
 body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface {
   position: absolute;
   inset: 0;
@@ -74,21 +92,23 @@ body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface {
   pointer-events: none;
   box-sizing: border-box;
   border-radius: var(--ll-radius, 14px);
-  /* 填充色永远取面板那一组亚克力；密度默认等于面板，只有在该块壁纸上两档前景色
-   * 都够不着 4.6:1 时，renderer/fold-row-ink.js 才把 --ll-fold-fill 往上提。 */
-  background-color: rgba(
-    var(--ll-acrylic),
-    var(--ll-fold-fill, var(--ll-glass-fill, var(--ll-material-opacity)))
-  );
-  background-image: var(--ll-noise, none);
+  /* 材质不另设一套：与右键菜单浮层同一串变量。assets/layout.css:896-906 里
+   * .q-context-menu:not(.is-pure)::before 用的就是
+   *   background: var(--ll-noise), var(--ll-menu-bg, var(--ll-float-bg));
+   *   backdrop-filter: var(--ll-float-blur);
+   * 这里照抄，底板自己不再有 --ll-fold-fill 这种自家密度，也不单独调透明度。
+   * --ll-menu-bg / --ll-float-bg / --ll-float-blur 都由 renderer/index.js 与
+   * 设置里的「不透明度 / 模糊」写进 body，两者吃的是同一份。 */
+  background: var(--ll-noise, none), var(--ll-menu-bg, var(--ll-float-bg));
   /* 与面板同一档模糊与色彩推力。这里刻意不吃引擎的透镜滤镜（url(#liuli-glass-N)）：
    * 底板嵌在 .recent-contact 这个 backdrop root 里，嵌套的折射滤镜在本地实测会把
    * 背板采样成近黑（面板区域亮度 246 → 底板 172），而单纯 blur/saturate 不会。
    * 已认可的药丸出于同一原因也不做透镜，见 assets/selection-glass.css 开头。 */
-  backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur));
-  -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur));
+  backdrop-filter: var(--ll-float-blur, var(--ll-glass-blur, var(--ll-material-blur)));
+  -webkit-backdrop-filter: var(--ll-float-blur, var(--ll-glass-blur, var(--ll-material-blur)));
   /* 边框：与面板同一层内描边（assets/panel.css:275 用的是 0.08）。
-   * 只写 inset —— 任何外投影都会在行上下各留一条暗带。 */
+   * 只写 inset —— 任何外投影都会在行上下各留一条暗带。右键菜单本体是
+   * border:none + 外投影 --ll-float-shadow，外投影这里明确不采纳。 */
   box-shadow: inset 0 0 0 1px rgba(var(--ll-on-glass-rgb, 236, 240, 245), 0.08);
   /* 轮廓画在底板自己的圆角里，不向外溢。 */
   overflow: hidden;

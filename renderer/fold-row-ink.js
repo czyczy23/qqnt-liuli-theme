@@ -17,16 +17,24 @@
   const INK_DARK = [27, 32, 39];
   const INK_LIGHT = [243, 246, 250];
   const MIN_CONTRAST = 4.5;
-  // 选密度时留一点余量：真实渲染还有噪声、色彩滤镜和抗锯齿，估算值贴着 4.5 不够稳。
-  const TARGET_CONTRAST = 4.6;
-  const MAX_FILL = 0.5;
-  const FILL_STEPS = [1, 1.3, 1.7, 2.1, 2.6, 3.2, 3.8];
   const ANCHORS = [0.25, 0.75];
 
   function rgba(value) {
     if (!/^rgba?\(/.test(value || '')) return null;
     const parts = String(value).match(/[\d.]+/g)?.map(Number);
     return parts && parts.length >= 3 ? [parts[0], parts[1], parts[2], parts[3] ?? 1] : null;
+  }
+
+  /* 底板与右键菜单浮层共用的那一层填充：--ll-menu-bg（index.js 写的就是它），
+   * 取不到时退回 --ll-float-bg，再退回面板亚克力 × 玻璃填充。只读，不改写。 */
+  function menuPaint(body) {
+    const raw =
+      (body.getPropertyValue('--ll-menu-bg') || body.getPropertyValue('--ll-float-bg') || '').trim();
+    const parsed = rgba(raw);
+    if (parsed) return parsed;
+    const acrylic = rgba('rgb(' + (body.getPropertyValue('--ll-acrylic') || '').trim() + ')') || [220, 226, 234];
+    const fill = parseFloat(body.getPropertyValue('--ll-glass-fill')) || 0.143;
+    return [acrylic[0], acrylic[1], acrylic[2], fill];
   }
 
   function luminance(rgb) {
@@ -223,16 +231,16 @@
     const source = sourceImage();
     const layers = new WeakMap();
     const body = getComputedStyle(document.body);
-    const acrylic = rgba('rgb(' + (body.getPropertyValue('--ll-acrylic') || '').trim() + ')') ||
-      [220, 226, 234];
-    const baseFill = parseFloat(body.getPropertyValue('--ll-glass-fill')) || 0.143;
+    // 底板材质与右键菜单浮层是同一串变量（assets/layout.css:896-906）：填充取
+    // --ll-menu-bg（退化到 --ll-float-bg），模糊取 --ll-float-blur。这里只读它的
+    // 颜色与不透明度来算字色，不改写它，也不再自己造一个密度。
+    const paint = menuPaint(body);
     for (const row of rows) {
       const surface = row.querySelector(':scope > .liuli-fold-row-surface');
       const label = row.querySelector('[data-liuli-fold-label="1"]');
       const arrow = row.querySelector('.liuli-fold-row__arrow');
       if (!surface || !label) continue;
-      // 先把「底板背后」量出来，密度再按对比度往上走：面板填充起步，最多到
-      // MAX_FILL。底板上限只是不让它变成实心色块，颜色仍是面板那一组亚克力。
+      // 先把「底板背后」量出来，再把菜单那一层填充压上去——文字真正落笔的颜色。
       const backdrops = node => anchorsOf(node)
         .map(([x, y]) => backdropAt(row, x, y, source, layers))
         .filter(Boolean);
@@ -244,23 +252,11 @@
         out.push({ skipped: 'no-backdrop' });
         continue;
       }
-      let chosen = null;
-      for (const step of FILL_STEPS) {
-        const fill = Math.min(MAX_FILL, baseFill * step);
-        const plateOf = list => list.map(backdrop =>
-          backdrop.map((v, i) => acrylic[i] * fill + v * (1 - fill)));
-        const text = pick(plateOf(textBackdrops));
-        const icon = arrowBackdrops.length ? pick(plateOf(arrowBackdrops)) : null;
-        const worst = Math.min(
-          text ? text.contrast : 0,
-          icon ? icon.contrast : Number.POSITIVE_INFINITY
-        );
-        chosen = { fill, text, icon, worst };
-        if (worst >= TARGET_CONTRAST) break;
-      }
-      const { fill, text, icon } = chosen;
-      row.style.setProperty('--ll-fold-fill', fill.toFixed(3));
-      const plate = acrylic.map(v => Math.round(v));
+      const plateOf = list => list.map(backdrop =>
+        backdrop.map((v, i) => paint[i] * paint[3] + v * (1 - paint[3])));
+      const text = pick(plateOf(textBackdrops));
+      const icon = arrowBackdrops.length ? pick(plateOf(arrowBackdrops)) : null;
+      const plate = paint.slice(0, 3).map(v => Math.round(v));
       if (text) row.style.setProperty('--ll-fold-ink-rgb', text.ink);
       else row.style.removeProperty('--ll-fold-ink-rgb');
       if (icon) row.style.setProperty('--ll-fold-arrow-ink-rgb', icon.ink);
@@ -270,8 +266,8 @@
         arrowBackdrops: arrowBackdrops.map(rgb => rgb.map(Math.round)),
         text: text && { ink: text.ink, contrast: text.contrast, painted: text.painted },
         arrow: icon && { ink: icon.ink, contrast: icon.contrast, painted: icon.painted },
-        fill,
-        baseFill,
+        paint: plate,
+        paintAlpha: paint[3],
         plate,
         ok: !!(text && text.contrast >= MIN_CONTRAST && (!icon || icon.contrast >= MIN_CONTRAST))
       });
