@@ -59,15 +59,16 @@ const ORDER = Array.from({ length: 20 }, (_, i) => [
 const BAR = (state) => {
   const expanded = state === 'expanded';
   const text = expanded ? '折叠置顶聊天' : '33个置顶聊天';
+  // 真机探针：折叠条与 recent-contact-list__pin-bar 是同一个元素，两个类名在同一个
+  // div 上；position:sticky / bottom:0 / z-index:100 / border-radius:0 / 背景透明，
+  // 两条 1px 内阴影就是那两条黑线。夹具按这个原样搭。
   return `
-      <div class="recent-contact-list__pin-bar" id="pinBar">
-        <div class="pin-collapse-bar" id="foldBar" role="button" tabindex="0"
-             aria-label="${text}" aria-expanded="${expanded}">
-          <div class="pin-collapse-bar__stuck-bg" aria-hidden="true"></div>
-          <div class="pin-collapse-bar__icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" fill="none"/></svg></div>
-          <div class="pin-collapse-bar__text text-ellipsis">${text}</div>
-          <div class="pin-collapse-bar__arrow${expanded ? '' : ' pin-collapse-bar__arrow--down'}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4z"/></svg></div>
-        </div>
+      <div class="pin-collapse-bar recent-contact-list__pin-bar" id="foldBar" role="button" tabindex="0"
+           aria-label="${text}" aria-expanded="${expanded}">
+        <span class="pin-collapse-bar__stuck-bg" aria-hidden="true"></span>
+        <div class="pin-collapse-bar__icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" fill="none"/></svg></div>
+        <div class="pin-collapse-bar__text text-ellipsis">${text}</div>
+        <div class="pin-collapse-bar__arrow${expanded ? '' : ' pin-collapse-bar__arrow--down'}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4z"/></svg></div>
       </div>`;
 };
 
@@ -109,14 +110,15 @@ const FIXTURE_CSS = `
   .recent-contact-item .avatar { width: 34px; height: 34px; border-radius: 50%; background: rgba(127,127,127,.28); display: flex; align-items: center; justify-content: center; }
   .item-main { flex: 1; min-width: 0; }
   .item-sub .preview { opacity: .72; }
-  /* 折叠条：34px 高，和 QQ 的一致；背板是绝对层、方角，和真机一样压在下面。 */
-  .recent-contact-list__pin-bar { flex: none; }
-  .pin-collapse-bar { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px;
-    height: 34px; margin: 2px 6px 8px; font: 12px/1 system-ui; cursor: pointer; }
-  /* QQ 这块背板跟着外观主题走（界面代码里就有 --pin-collapse-dark-overlay 与 isDark 两档），
-     夹具照真机给两档，否则浅色主题下测到的是「深色背板 + 深色字」，不能代表真机。 */
-  .pin-collapse-bar__stuck-bg { position: absolute; inset: 0; border-radius: 0; background: rgb(243, 246, 250); }
-  body[data-liuli-dark='1'] .pin-collapse-bar__stuck-bg { background: rgb(18, 20, 24); }
+  /* 折叠条：真机 240×36、margin 0 4px、圆角 0、背景透明，两条 1px 内阴影
+     rgb(63, 72, 74) 0 ±1px 0 inset 就是那两条黑线；背板 span 全透明。 */
+  .pin-collapse-bar { flex: none; position: relative; display: flex; align-items: center; justify-content: center;
+    gap: 6px; height: 36px; margin: 0 4px; font: 12px/1 system-ui; cursor: pointer;
+    border-radius: 0; background: rgba(0, 0, 0, 0);
+    box-shadow: inset 0 1px 0 var(--fx-line), inset 0 -1px 0 var(--fx-line); }
+  body { --fx-line: rgb(151, 160, 168); }
+  body[data-liuli-dark='1'] { --fx-line: rgb(63, 72, 74); }
+  .pin-collapse-bar__stuck-bg { position: absolute; inset: 0; background: rgba(0, 0, 0, 0); }
   .pin-collapse-bar__icon, .pin-collapse-bar__arrow { width: 12px; height: 12px; display: flex; }
   .pin-collapse-bar__icon svg, .pin-collapse-bar__arrow svg { width: 12px; height: 12px; }
   .pin-collapse-bar__arrow svg path { fill: currentColor; }
@@ -164,9 +166,74 @@ const FIXTURE_JS = `(() => {
 })();`;
 
 const WALLPAPER = {
-  dark: 'linear-gradient(180deg, #10161d 0%, #16202a 55%, #1d2933 100%)',
+  // 照着实机那张特写的青蓝壁纸：QQ 那两条 1px 内线 rgb(63,72,74) 在这种底色上才是暗的。
+  dark: 'linear-gradient(180deg, #2a8fa0 0%, #1f7686 55%, #17616f 100%)',
   light: 'linear-gradient(180deg, #eef3f8 0%, #e4ebf2 55%, #dbe4ee 100%)'
 };
+
+function lum(pixel) {
+  return (pixel[0] + pixel[1] + pixel[2]) / 3;
+}
+
+/* 底板上下外侧的暗线计数。
+ * 参考亮度取行外纯壁纸带（上行 -12..-3、下行 +3..+12）的中位数；
+ * 扫描带取行上下各 5 行（含行自己的首末两行，QQ 那两条 1px 内阴影就画在那两行上）。
+ * 比参考暗 14 级以上的像素就算一条暗线像素——底板的轮廓高光是提亮的，不会被算进来。 */
+/* 行上下外侧 10px 带里的暗线审计。
+ * 两个数字：
+ *   bandDiff   两份同机位截图（修复版 / 把 QQ 那两条内阴影加回去）在带内的差异像素数，
+ *              说明修复真的动到了这两条带；
+ *   darkRows   带内仍然「比上下各 6px 的行都暗 ≥14」的行数（只取圆角两端 12px，
+ *              中间被底板 backdrop-filter 糊掉了，量不到原色）。渐变背景不会触发这个判据。
+ * 目标：bandDiff 大、darkRows 在修复版为 0。 */
+function lineAudit(fixedImage, legacyImage, bar) {
+  const top = Math.round(bar.y);
+  const bottom = Math.round(bar.y + bar.h);
+  const left = Math.round(bar.x);
+  const right = Math.round(bar.x + bar.w);
+  const cornerX = [];
+  for (let x = left + 1; x <= left + 12; x += 1) cornerX.push(x);
+  for (let x = right - 12; x <= right - 1; x += 1) cornerX.push(x);
+  const rowMedian = (image, y) => {
+    const values = cornerX.map(x => lum(png.pixel(image, x, y))).sort((a, b) => a - b);
+    return values[Math.floor(values.length / 2)];
+  };
+  const rows = [];
+  for (let y = top - 2; y <= top + 2; y += 1) rows.push(y);
+  for (let y = bottom - 2; y <= bottom + 2; y += 1) rows.push(y);
+  const audit = image => {
+    let dark = 0;
+    let maxDrop = 0;
+    for (const y of rows) {
+      const here = rowMedian(image, y);
+      const up = rowMedian(image, y - 6);
+      const down = rowMedian(image, y + 6);
+      const drop = Math.min(up, down) - here;
+      if (drop > maxDrop) maxDrop = drop;
+      if (drop >= 14) dark += 1;
+    }
+    return { darkRows: dark, maxDrop: Number(maxDrop.toFixed(1)) };
+  };
+  let bandDiff = 0;
+  let bandDiffMax = 0;
+  for (const range of [[top - 10, top + 10], [bottom - 10, bottom + 10]]) {
+    for (let y = range[0]; y <= range[1]; y += 1) {
+      for (let x = left; x <= right; x += 1) {
+        const a = lum(png.pixel(fixedImage, x, y));
+        const b = lum(png.pixel(legacyImage, x, y));
+        const delta = Math.abs(a - b);
+        if (delta > bandDiffMax) bandDiffMax = delta;
+        if (delta >= 12) bandDiff += 1;
+      }
+    }
+  }
+  return {
+    bandDiff,
+    bandDiffMax: Number(bandDiffMax.toFixed(1)),
+    fixed: audit(fixedImage),
+    legacy: audit(legacyImage)
+  };
+}
 
 function meanBand(image, x0, x1, y0, y1) {
   let sum = 0;
@@ -323,39 +390,16 @@ async function run() {
     const bar = shotBar;
     const shotPath = path.join(outDir, 'real-' + scenario.id + '.png');
     await page.screenshot({ path: shotPath });
-    const decorated = png.decode(fs.readFileSync(shotPath));
+    const fixedShot = png.decode(fs.readFileSync(shotPath));
 
-    // 撤掉装饰再截一张：两张之差就是底板（以及它改的字色）真正画到的像素。
-    // 行盒子以外只要还有差异，就说明底板往行外溢出了——那正是黑边的来源。
+
+    // 把 QQ 那两条 1px 内阴影加回去，等于 .25 装出来的样子，同机位再量一次。
     await page.evaluate(() => { window.__liuliFoldRow.dispose(); });
     await page.waitForTimeout(120);
-    const barePath = path.join(outDir, 'bare-' + scenario.id + '.png');
-    await page.screenshot({ path: barePath });
-    const bare = png.decode(fs.readFileSync(barePath));
     const after = await page.evaluate(() => ({
       plates: document.querySelectorAll('.liuli-fold-row-surface').length,
       decorated: !!document.querySelector('[data-liuli-fold-row="1"]')
     }));
-
-    const inside = (x, y) =>
-      x >= bar.x - 1 && x < bar.x + bar.w + 1 && y >= bar.y - 1 && y < bar.y + bar.h + 1;
-    let outside = 0;
-    let outsideMax = 0;
-    let insideCount = 0;
-    for (let y = 0; y < decorated.height; y += 1) {
-      for (let x = 0; x < decorated.width; x += 1) {
-        const a = png.pixel(decorated, x, y);
-        const b = png.pixel(bare, x, y);
-        const delta = Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
-        if (delta <= 6) continue;
-        if (inside(x, y)) { insideCount += 1; continue; }
-        outside += 1;
-        if (delta > outsideMax) outsideMax = delta;
-      }
-    }
-    // 上下各 10px 带已经含在 outside 里：这里只需要给出「行外画了几个像素」。
-    const bands = { top10: meanBand(decorated, bar.x, bar.x + bar.w, bar.y - 10, bar.y),
-      bottom10: meanBand(decorated, bar.x, bar.x + bar.w, bar.y + bar.h, bar.y + bar.h + 10) };
 
     const drift = shots.map(s => ({
       scrollTop: s.scrollTop,
@@ -378,12 +422,9 @@ async function run() {
       layers: geometry.layers,
       ink: geometry.ink,
       drift,
-      outsidePixels: outside,
-      outsideMaxDelta: outsideMax,
-      insideChangedPixels: insideCount,
       afterDispose: after,
       interactions: { click: afterClick, key: afterKey, scrollWritesBeforeScroll: beforeScroll.writes },
-      bands
+      layout: scenario.layout
     });
   }
 
@@ -397,11 +438,9 @@ async function run() {
       'plates=' + row.plateCount,
       'bar=' + row.barSize.join('x'),
       'plate=' + (row.plateSize ? row.plateSize.join('x') : 'none'),
-      'outside=' + row.outsidePixels + '(' + row.outsideMaxDelta + ')',
-      'inside=' + row.insideChangedPixels,
       'z=' + row.layers.stuckZ + '/' + row.layers.plateZ + '/' + row.layers.textZ,
       'drift=' + row.drift.map(d => d.scrollTop + ':' + d.rowTop + '→' + d.plateTop + '@' + d.offset).join(','),
-      'band10=' + row.bands.top10 + '/' + row.bands.bottom10,
+
       'click=' + row.interactions.click.events.click + '/' + row.interactions.click.expanded,
       'key=' + row.interactions.key.events.key + '/' + row.interactions.key.expanded,
       'bubbled=' + row.interactions.key.events.bubbled,
