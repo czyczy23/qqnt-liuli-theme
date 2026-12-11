@@ -1161,6 +1161,19 @@
       overlays: overlaysInfo()
     };
   }
+  /* 置顶折叠条的实时结构：由 renderer/pin-row-glass.js 的 window.__llFoldRowProbe 采集。
+   * 主题没装到这一层或探针不可用时只报 present:false，不影响其余诊断内容。 */
+  function foldRowInfo() {
+    const w = win();
+    const probe = safe(() => w && w.__llFoldRowProbe, null);
+    if (typeof probe !== 'function') return { present: false };
+    try {
+      const value = probe();
+      return value && typeof value === 'object' ? value : { present: false };
+    } catch (e) {
+      return { present: false, error: errorText(e) || '折叠条结构采集异常' };
+    }
+  }
   function perfNow() {
     const w = win();
     try {
@@ -1460,6 +1473,7 @@
       errors: getErrors(),
       settings: settingsInfo(),
       dom: domInfo(),
+      foldRow: foldRowInfo(),
       performance: performanceBaseInfo()
     };
     if (asyncInfo && typeof asyncInfo === 'object') {
