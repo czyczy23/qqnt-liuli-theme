@@ -5,23 +5,23 @@
 **把 DSH 客户端的「琉璃」视觉语言搬到 QQNT 上的主题插件（SnowLora 版）**
 
 [![SnowLora](https://img.shields.io/badge/SnowLora-0.3.0%2B-7c6ce6?style=flat-square)](#)
-[![QQ](https://img.shields.io/badge/QQ-9.9.36%20%28Win%29-1d9bf0?style=flat-square)](https://im.qq.com/)
+[![QQ](https://img.shields.io/badge/QQ-9.9.37%20%28Win%29-1d9bf0?style=flat-square)](https://im.qq.com/)
 
 
 </div>
 
-> 这是 [LilycleHeart/qqnt-liuli-theme](https://github.com/LilycleHeart/qqnt-liuli-theme) 的个人 SnowLora fork。液态玻璃改动位于 `snowlora-liquid-glass` 分支，基于上游 `v1.3.5+snowlora.16`（`46561c9`），插件版本为 `1.3.5+snowlora.20`。
+> 这是 [LilycleHeart/qqnt-liuli-theme](https://github.com/LilycleHeart/qqnt-liuli-theme) 的个人 SnowLora fork。`qq-9.9.37-compat` 延续 `snowlora-liquid-glass` 的液态玻璃改动，基于上游 `v1.3.5+snowlora.16`（`46561c9`）。当前候选安装包版本为 `1.3.5+snowlora.21`。
 
 插件由 SnowLora 注入，沿用原主题的设置入口和插件 ID。上游预览与 LiteLoaderQQNT 版见[原项目](https://github.com/LilycleHeart/qqnt-liuli-theme)。
 
 > [!IMPORTANT]
-> 兼容核对环境为 Windows QQ 9.9.36-53644 与 SnowLora 0.3.0。群公告整窗玻璃和表情回应横条有该环境的实机反馈。最新帮助子菜单背板和聊天右键菜单逐行字色通过独立 Chromium / Electron 夹具测试，实机待复验。清单最低加载器版本为 0.3.0，其他组合尚未验证。
+> 本候选针对 Windows QQ 9.9.37-54395 与 SnowLora 0.3.0。名片、选中会话药丸、原生置顶折叠兼容和输入浮层已通过离线夹具；群公告整窗玻璃和表情回应横条有 QQ 9.9.36 环境的实机反馈。帮助子菜单背板和聊天右键菜单逐行字色通过独立 Chromium / Electron 夹具测试，本候选尚无修复后实机反馈。清单最低加载器版本为 0.3.0，其他组合尚未验证。
 
 ## 个人分支的改动
 
 - 液态玻璃配有折射、色散、边缘高光、内外阴影及关闭开关。侧栏、菜单、表情回应和群公告共用材质参数。
 - 选中会话的玻璃指示条带弹簧位移动画，支持会话重排。折叠置顶会话时保留虚拟列表布局。
-- 修复 QQ 9.9.36 输入框表情与加号在部分窗口消失的问题。默认完整显示消息昵称，并提高浅色气泡上的昵称对比度。
+- 修复 QQ 9.9.37 输入框表情与加号在部分窗口消失的问题。默认完整显示消息昵称，并提高浅色气泡上的昵称对比度。
 
 ## 功能
 
@@ -32,7 +32,7 @@
 | **聊天气泡** | TG / 原版 / TIM；原版与 TIM 保留各自气泡形状，颜色角色、不透明度、模糊和阴影跟随主题；TG / TIM 连续消息合并头像，可选头像居上或居下；TIM 可选名称与标签置于气泡内或外；气泡最大宽度 40%–100%，大小独立设置，纯图片消息可隐藏昵称和头衔 |
 | **消息文字** | 正文、昵称、头衔字号分别设置；昵称不超过正文大小，昵称默认完整显示，可在设置中启用省略 |
 | **滚动时间提示** | 默认关闭，保留 QQ 原生时间标签；开启后原生时间标签隐藏且不占空间，滚动停止 350 ms 才更新顶部时间 |
-| **置顶分组** | 置顶会话合为可折叠的一组，显示数量，支持可选强调色；选中态保留完整圆角 |
+| **置顶分组** | 为 QQ 已显示的置顶会话添加圆角底板、图钉和可选强调色。折叠由支持该功能的 QQ 版本管理 |
 | **视频壁纸** | 本地 H.264 MP4 / WebM，静音循环，首帧取色；窗口隐藏时暂停，减少动态效果时显示首帧 |
 | **Markdown 行内渲染** | `` `代码` ``、`**粗体**`、`*斜体*`、`~~删除线~~`、`\|\|剧透\|\|`（移植自 BetterQQNT） |
 | **@ 高亮** | @我 / @全体成员 暖色淡底，@别人 品牌色 |
@@ -46,11 +46,20 @@
 
 ## 安装
 
-1. 在 Windows 版 QQ 中准备 SnowLora 0.3.0 或更高版本。加载器安装方法见[上游琉璃说明](https://github.com/LilycleHeart/qqnt-liuli-theme#安装)。
-2. 从个人 fork 的相应 Release 下载 `qqnt-liuli-theme-1.3.5+snowlora.20.zip`。保留 ZIP 原样，打开 **QQ 设置 → SnowLora → 插件管理 → 本地安装**，选择该文件。
-3. 在插件管理中检查「琉璃主题」已启用且显示版本 `1.3.5+snowlora.20`。按加载器提示重载或重启 QQ，再到 **QQ 设置 → 琉璃 → 外观** 检查「液态玻璃」开关。
+本分支适用于 Windows QQ 的 SnowLora 加载器。安装包名为 `qqnt-liuli-theme-1.3.5+snowlora.21.zip`。上游主题与本分支共用 `qqnt-liuli-theme` ID，安装前可保留旧版 ZIP 和个人设置备份。
 
-原版与此版本共用 ID `qqnt-liuli-theme`。安装前保留原版 ZIP，按需备份主题设置。恢复时在插件管理中停用此版，选择上游 ZIP 本地安装并启用。如果加载器拒绝同 ID 降级，先在插件管理中卸载此版，再安装上游 ZIP。重启后根据需要恢复个性化设置。
+| 你的起点 | 操作 |
+|---|---|
+| QQ 设置中已有 SnowLora 0.3.0 或更高版本 | 直接按下方步骤导入本分支 ZIP。 |
+| 尚未安装 SnowLora | 从[上游固定的 .16 发布页](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/tag/v1.3.5%2Bsnowlora.16)下载图形套件 `SnowLora-Liuli-Installer-2.0.0.exe`，按向导安装，用向导提供的方式启动 QQ，再导入本分支 ZIP。已有 LiteLoader 的用户应先备份其配置及插件，留意向导的迁移提示。 |
+
+上游 .16 的图形与 CLI 套件均内置 SnowLora 0.3.0 和上游主题 .16。只体验上游主题时，套件一次安装即可。使用本分支的玻璃效果需要再导入一次 ZIP。旧说明指向 .2，其同名 EXE 内置的主题版本不同。
+
+1. 核对 ZIP 的 SHA-256 与随包提供的 `.sha256` 一致。PowerShell 可在下载目录运行 `(Get-FileHash -Algorithm SHA256 '.\qqnt-liuli-theme-1.3.5+snowlora.21.zip').Hash`。
+2. 保留 ZIP 原样，在 **QQ 设置 → SnowLora → 插件管理 → 从本地安装** 中选中它。核对文件名和目标版本 `1.3.5+snowlora.21`，点击 **安装**。从上游版升级时，确认卡会显示旧版到新版的替换关系。
+3. 确认「琉璃主题」已启用，完全退出并重新启动 QQ，在 **QQ 设置 → 琉璃 → 外观** 检查「液态玻璃」。想恢复上一版时，在插件管理中选择 **回滚**，或再次从本地安装[上游 .16 ZIP](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/download/v1.3.5%2Bsnowlora.16/qqnt-liuli-theme-1.3.5%2Bsnowlora.16.zip)，然后重启 QQ。回滚备份只保留最近一次替换的插件文件。
+
+上游默认 `main` 分支与 .16 发布页对应 SnowLora。使用 LiteLoaderQQNT 的读者可在独立分支找到其 `1.3.5` 清单和旧版专用安装器。[LiteLoader 分支](https://github.com/LilycleHeart/qqnt-liuli-theme/tree/liteloader) · [LiteLoader v1.3.5 发布页](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/tag/v1.3.5)
 
 ## 设置入口
 
@@ -93,7 +102,7 @@ QQ 设置 → 琉璃 →「诊断」分区：可勾选是否包含聊天窗口�
 
 ## 许可与来源
 
-主题作者和项目归属见[贡献者](CONTRIBUTORS.md)。上游 README 有 MIT 徽章，目前未在上游 `.16` 代码树或发行 ZIP 核实到匹配的主题许可及版权文本。此分支保留原作者署名。第三方代码的出处和已核实的条款见[第三方声明](THIRD-PARTY-NOTICES.md)。
+主题作者为 LilycleHeart。上游 README 有 MIT 徽章，`.16` 代码树及主题 ZIP 中尚未核实到主题本身的许可和版权全文。官方套件根目录的 MIT 文本署名为 Copyright (c) 2026 SnowLuma，适用于 SnowLora。主题整体及 BetterQQNT 移植部分的公开再分发授权仍待确认。Material Color Utilities 和 AndroidLiquidGlass 的来源与 Apache 2.0 许可随包保留。[贡献者](CONTRIBUTORS.md) · [第三方声明](THIRD-PARTY-NOTICES.md)
 
 ## 致谢
 
