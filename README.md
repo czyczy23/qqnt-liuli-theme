@@ -10,7 +10,7 @@
 
 </div>
 
-> 这是 [LilycleHeart/qqnt-liuli-theme](https://github.com/LilycleHeart/qqnt-liuli-theme) 的个人 SnowLora fork。`qq-9.9.37-compat` 延续 `snowlora-liquid-glass` 的液态玻璃改动，基于上游 `v1.3.5+snowlora.16`（`46561c9`）。当前候选安装包版本为 `1.3.5+snowlora.21`。
+> 这是 [LilycleHeart/qqnt-liuli-theme](https://github.com/LilycleHeart/qqnt-liuli-theme) 的个人 SnowLora fork。`qq-9.9.37-compat` 延续 `snowlora-liquid-glass` 的液态玻璃改动，基于上游 `v1.3.5+snowlora.16`（`46561c9`）。当前候选安装包版本为 `1.3.5+snowlora.22`。
 
 插件由 SnowLora 注入，沿用原主题的设置入口和插件 ID。上游预览与 LiteLoaderQQNT 版见[原项目](https://github.com/LilycleHeart/qqnt-liuli-theme)。
 
@@ -20,7 +20,7 @@
 ## 个人分支的改动
 
 - 液态玻璃配有折射、色散、边缘高光、内外阴影及关闭开关。侧栏、菜单、表情回应和群公告共用材质参数。
-- 选中会话的玻璃指示条带弹簧位移动画，支持会话重排。折叠置顶会话时保留虚拟列表布局。
+- 选中会话的玻璃指示条带弹簧位移动画，支持会话重排；置顶折叠由 QQ 原生控件管理。
 - 修复 QQ 9.9.37 输入框表情与加号在部分窗口消失的问题。默认完整显示消息昵称，并提高浅色气泡上的昵称对比度。
 
 ## 功能

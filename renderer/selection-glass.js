@@ -70,12 +70,57 @@
     else delete body.dataset.liuliSelGlass;
   }
 
-  function selectedRow() {
-    // Native folding may leave both a hidden pinned list and a visible list in the sidebar.
-    for (const row of root.querySelectorAll(SELECTED)) {
-      if (!row.closest(MEASURE) && row.checkVisibility({ visibilityProperty: true })) return row;
+  function clips(value) {
+    return value === 'hidden' || value === 'clip' || value === 'scroll' || value === 'auto' || value === 'overlay';
+  }
+
+  function intersection(rect, clip, axisX, axisY) {
+    const visible = {
+      left: axisX ? Math.max(rect.left, clip.left) : rect.left,
+      right: axisX ? Math.min(rect.right, clip.right) : rect.right,
+      top: axisY ? Math.max(rect.top, clip.top) : rect.top,
+      bottom: axisY ? Math.min(rect.bottom, clip.bottom) : rect.bottom
+    };
+    return visible.right > visible.left && visible.bottom > visible.top ? visible : null;
+  }
+
+  function visibleRatio(row) {
+    if (row.closest(MEASURE) || !row.checkVisibility({ visibilityProperty: true })) return 0;
+    const rect = row.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return 0;
+    let visible = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    // checkVisibility() ignores overflow clipping. Virtualizers can keep selected
+    // recycled copies in clipped viewports ahead of the real row in DOM order.
+    // Prefer the selected row with the largest visible fraction.
+    for (let node = row.parentElement; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      const axisX = clips(style.overflowX);
+      const axisY = clips(style.overflowY);
+      if (axisX || axisY) {
+        visible = intersection(visible, node.getBoundingClientRect(), axisX, axisY);
+        if (!visible) return 0;
+      }
+      if (node === root) break;
     }
-    return null;
+    visible = intersection(visible, {
+      left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight
+    }, true, true);
+    if (!visible) return 0;
+    return ((visible.right - visible.left) * (visible.bottom - visible.top)) / (rect.width * rect.height);
+  }
+
+  function selectedRow() {
+    // Native folding may leave hidden, clipped, or recycled copies in the sidebar.
+    let selected = null;
+    let bestRatio = 0;
+    for (const row of root.querySelectorAll(SELECTED)) {
+      const ratio = visibleRatio(row);
+      if (ratio > bestRatio) {
+        selected = row;
+        bestRatio = ratio;
+      }
+    }
+    return selected;
   }
 
   function markRow(row) {

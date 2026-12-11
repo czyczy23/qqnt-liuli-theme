@@ -81,6 +81,8 @@ test('自定义seed只接受六位十六进制，旧配置默认继续壁纸取�
   assert.equal(old.showMessageTitles, true);
   assert.equal(old.showMessageIdentity, true);
   assert.equal(old.truncateMessageNames, false);
+  const migrated = api.normalize({ pinCollapsed: true, pinGroup: true });
+  assert.equal(Object.hasOwn(migrated, 'pinCollapsed'), false);
   const invalid = api.normalize({ colorSource: 'unknown', customColor: 'url(secret)' });
   assert.equal(invalid.colorSource, 'wallpaper');
   assert.equal(invalid.customColor, '#1d9bf0');

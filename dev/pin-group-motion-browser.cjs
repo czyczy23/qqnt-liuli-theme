@@ -13,7 +13,7 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.argv[3] || undefined });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.setContent('<!doctype html><style>' + css + '</style><style>' +
@@ -51,10 +51,10 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
         set(value) { scrollWrites++; scroll.set.call(this, value); }
       });
     });
-    for (const script of ['pin-groups', 'side-pane-motion', 'switch-motion-guard']) {
+    for (const script of ['pin-groups', 'selection-glass', 'side-pane-motion', 'switch-motion-guard']) {
       await page.addScriptTag({ path: path.join(root, 'renderer', script + '.js') });
     }
-    await page.evaluate(() => window.__liuliPinGroups.apply({ group: true, collapsed: true, onToggleCollapsed() { configWrites++; } }));
+    await page.evaluate(() => window.__liuliPinGroups.apply({ group: true }));
     const state = () => page.evaluate(() => ({
       roles: pins.map(row => row.getAttribute('data-liuli-pin')),
       surface: !!document.querySelector('.liuli-pin-surface'),
@@ -98,24 +98,81 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
       assert.deepEqual(states.restored, states.fallback, selected);
       assert.equal(states.ordinary[0], 'none', selected);
     }
+    const samples = [];
+    async function checkPill(label, id) {
+      await settle(page);
+      const result = await page.evaluate(() => {
+        const pill = document.querySelector('.liuli-sel-glass');
+        const row = document.querySelector('[data-liuli-sel-row]');
+        const surface = document.querySelector('.liuli-pin-surface');
+        const box = el => el.getBoundingClientRect();
+        return { owner: row?.id || null, visible: !!pill?.checkVisibility({visibilityProperty:true}),
+          gaps: row && pill ? ['top','left','bottom','right'].map(k => box(pill)[k] - box(row)[k]) : null,
+          aboveSurface: !surface || !pill || !!(surface.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING),
+          clip: pill?.style.clipPath };
+      });
+      samples.push({label,...result});
+      assert.equal(result.owner, id, label + ': ' + JSON.stringify(result));
+      assert.equal(result.visible, !!id, label);
+      if (id) { assert.deepEqual(result.gaps, [0,0,0,0], label); assert.ok(result.aboveSurface, label); }
+    }
+    await page.evaluate(() => {
+      window.ordinary = button.nextElementSibling;
+      ordinary.id = 'ordinary';
+      pins[1].setAttribute('aria-selected','true');
+      window.__liuliSelectionGlass.apply({enabled:true});
+    });
+    await checkPill('pinned selection', 'b');
+    await page.evaluate(() => { pins[1].removeAttribute('aria-selected'); ordinary.classList.add('active'); });
+    await checkPill('pinned to ordinary', 'ordinary');
+    await page.evaluate(() => { ordinary.classList.remove('active'); pins[1].setAttribute('aria-selected','true'); });
+    await checkPill('ordinary to pinned', 'b');
+    // Scroll via the native setter to distinguish fixture scrolls from theme writes.
+    await page.evaluate(() => Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.call(scroller,48));
+    await checkPill('scroll with pin selected', 'b');
+    await page.evaluate(() => Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop').set.call(scroller,12));
+    // Virtualizers may retain a selected copy in an overflow-clipped viewport.
+    await page.evaluate(() => {
+      window.ghostList = document.createElement('div'); ghostList.className = 'q-scroll-view';
+      ghostList.style.cssText = 'position:absolute;top:0;height:28px;width:100%;overflow:hidden';
+      const copy = pins[1].cloneNode(true); copy.id = 'ghost'; copy.removeAttribute('data-liuli-sel-row');
+      copy.style.transform = 'translateY(10px)'; ghostList.append(copy); scroller.before(ghostList);
+    });
+    const clippingProbe = await page.evaluate(() => {
+      const fraction = (row, clip) => {
+        const box = row.getBoundingClientRect(), bounds = clip.getBoundingClientRect();
+        return Math.max(0, Math.min(box.bottom, bounds.bottom) - Math.max(box.top, bounds.top)) / box.height;
+      };
+      return { duplicate: fraction(document.querySelector('#ghost'), ghostList), visiblePinned: fraction(pins[1], scroller) };
+    });
+    assert(clippingProbe.duplicate > 0 && clippingProbe.duplicate < 1, 'Duplicate must be partly overflow-clipped');
+    assert(clippingProbe.visiblePinned > 0.99, 'Current pinned selection must be fully visible');
+    await checkPill('partially clipped duplicate before visible pinned selection', 'b');
+    await page.evaluate(() => ghostList.remove());
     for (const action of ['click', 'keyboard']) {
       await page.evaluate(mode => { window.mode = mode; }, action === 'click' ? 'hide' : 'remove');
       const activate = () => action === 'click' ? page.getByRole('button').click() : page.getByRole('button').press('Enter');
       await activate(); await settle(page);
       assert.deepEqual(await state(), expected([null,null,null], false));
+      await checkPill('native fold: ' + action, null);
       await activate(); await settle(page);
       assert.deepEqual(await state(), expected(['first','mid','last'], true));
+      await checkPill('native unfold: ' + action, 'b');
     }
+    await page.evaluate(() => { pins[1].removeAttribute('aria-selected'); pins[0].classList.add('active'); });
+    await checkPill('select before recycle', 'a');
     assert.deepEqual(await page.evaluate(() => [clicks, bubbled]), [Array(4).fill([true,false]), 4]);
     await page.evaluate(() => { pins[0].remove(); pins[0].classList.remove('recent-contact-item--top'); inner.append(pins[0]); });
     await settle(page);
     assert.deepEqual(await state(), expected([null,'first','last'], true));
+    await page.evaluate(() => { pins[0].dataset.contactId = 'reused-ordinary'; pins[0].classList.remove('active'); ordinary.classList.add('active'); });
+    await checkPill('recycled pin no longer selected', 'ordinary');
     // Clearing before the observer fires must restore a row already detached for reuse.
     await page.evaluate(() => { pins[1].remove(); window.__liuliPinGroups.clear(); });
     assert.deepEqual(await state(), expected([null,null,null], false));
     assert.deepEqual(errors, []);
     const report = { nativeTrustedClicks: 4, bubbled: 4, scrollTop: 12, themeScrollWrites: 0,
-      configWrites: 0, selectedFallbacks: cssCases, recycledRowsClean: true, pageErrors: errors };
+      configWrites: 0, pillSamples: samples, selectedFallbacks: cssCases, recycledRowsClean: true, pageErrors: errors };
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report));

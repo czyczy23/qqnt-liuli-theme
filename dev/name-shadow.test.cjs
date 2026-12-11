@@ -9,7 +9,7 @@ test('defaults are backward-compatible, and invalid values recover independently
   assert.deepEqual(normalize(), defaults);
   assert.deepEqual(normalize({ mode: 'wrong', colorMode: 'named', color: 'red', opacity: Infinity,
     blur: undefined, angle: NaN, distance: null }), defaults);
-  const old = { chatStyle: 'classic', blur: 18, opacity: 0.5, pinCollapsed: true };
+  const old = { chatStyle: 'classic', blur: 18, opacity: 0.5 };
   const upgraded = { ...old, ...toSettings(fromSettings(old)) };
   assert.deepEqual(fromSettings(upgraded), defaults);
   for (const [key, value] of Object.entries(old)) assert.equal(upgraded[key], value);
