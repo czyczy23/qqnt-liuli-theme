@@ -5,3 +5,10 @@
 out/
 dist/
 *.zip
+
+# 本地探针、诊断包与一次性产物（不进仓库）
+.probe/
+.tmp-crop/
+output/
+.tmp-*.patch
+diag-*/
