@@ -383,8 +383,25 @@
     };
   }
 
+  /* 材质变量的实际解析值：下次导出可以直接核对真机上的 --ll-menu-bg / --ll-float-bg /
+   * --ll-float-blur / --ll-noise，不必再从截图猜。 */
+  function materialVars() {
+    const body = getComputedStyle(document.body);
+    const value = name => String(body.getPropertyValue(name) || '').trim();
+    const noise = value('--ll-noise');
+    return {
+      menuBg: value('--ll-menu-bg'),
+      floatBg: value('--ll-float-bg'),
+      floatBlur: value('--ll-float-blur'),
+      noiseLen: noise.length,
+      noiseHead: noise.slice(0, 48),
+      acrylic: value('--ll-acrylic'),
+      glassFill: value('--ll-glass-fill')
+    };
+  }
+
   function probe() {
-    const out = { at: Date.now(), state: state.last };
+    const out = { at: Date.now(), state: state.last, vars: materialVars() };
     const root = listRoot();
     if (!root) {
       out.reason = 'no-root';
