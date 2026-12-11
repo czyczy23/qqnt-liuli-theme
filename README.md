@@ -10,12 +10,12 @@
 
 </div>
 
-> 这是 [LilycleHeart/qqnt-liuli-theme](https://github.com/LilycleHeart/qqnt-liuli-theme) 的个人 SnowLora fork。`qq-9.9.37-compat` 延续 `snowlora-liquid-glass` 的液态玻璃改动，基于上游 `v1.3.5+snowlora.16`（`46561c9`）。当前候选安装包版本为 `1.3.5+snowlora.24`。
+> 这是 [LilycleHeart/qqnt-liuli-theme](https://github.com/LilycleHeart/qqnt-liuli-theme) 的个人 SnowLora fork。`qq-9.9.37-compat` 延续 `snowlora-liquid-glass` 的液态玻璃改动，基于上游 `v1.3.5+snowlora.16`（`46561c9`）。当前候选安装包版本为 `1.3.5+snowlora.27`。
 
 插件由 SnowLora 注入，沿用原主题的设置入口和插件 ID。上游预览与 LiteLoaderQQNT 版见[原项目](https://github.com/LilycleHeart/qqnt-liuli-theme)。
 
 > [!IMPORTANT]
-> 本候选针对 Windows QQ 9.9.37-54395 与 SnowLora 0.3.0。名片、选中会话药丸、原生置顶折叠兼容和输入浮层已通过离线夹具；会话列表底部「折叠置顶聊天 / 展开置顶聊天」那一行与折叠后「N 个置顶聊天」汇总行的玻璃底板（同一套面板材质、按各行局部明暗选字色与箭头色、密度按对比度自适应；底板只画在行内，不向行外投影）已通过离线像素对照，**尚无实机反馈**；群公告整窗玻璃和表情回应横条有 QQ 9.9.36 环境的实机反馈。帮助子菜单背板和聊天右键菜单逐行字色通过独立 Chromium / Electron 夹具测试，本候选尚无修复后实机反馈。清单最低加载器版本为 0.3.0，其他组合尚未验证。
+> 本候选针对 Windows QQ 9.9.37-54395 与 SnowLora 0.3.0。名片、选中会话药丸、原生置顶折叠兼容和输入浮层已通过离线夹具；会话列表底部「折叠置顶聊天 / 展开置顶聊天」那一行与折叠后「N 个置顶聊天」汇总行的玻璃底板（同一套面板材质、按各行局部明暗选字色与箭头色、密度按对比度自适应；底板只画在行内，不向行外投影）已按实机 `foldRow` 探针把两条 1px 分隔暗线定位到折叠条自身的 `box-shadow` 并移除，底板材质改为与右键菜单整叠一致（本体 `rgba(30,37,48,.14)` + `::before` `rgba(31,47,49,.62)`，同一串变量）；离线验收 8 场景通过，`.27` 的亮度仍待实机确认；群公告整窗玻璃和表情回应横条有 QQ 9.9.36 环境的实机反馈。帮助子菜单背板和聊天右键菜单逐行字色通过独立 Chromium / Electron 夹具测试，本候选尚无修复后实机反馈。清单最低加载器版本为 0.3.0，其他组合尚未验证。
 
 ## 个人分支的改动
 
@@ -47,7 +47,7 @@
 
 ## 安装
 
-本分支适用于 Windows QQ 的 SnowLora 加载器。安装包名为 `qqnt-liuli-theme-1.3.5+snowlora.24.zip`。上游主题与本分支共用 `qqnt-liuli-theme` ID，安装前可保留旧版 ZIP 和个人设置备份。
+本分支适用于 Windows QQ 的 SnowLora 加载器。安装包名为 `qqnt-liuli-theme-1.3.5+snowlora.27.zip`。上游主题与本分支共用 `qqnt-liuli-theme` ID，安装前可保留旧版 ZIP 和个人设置备份。
 
 | 你的起点 | 操作 |
 |---|---|
@@ -56,9 +56,12 @@
 
 上游 .16 的图形与 CLI 套件均内置 SnowLora 0.3.0 和上游主题 .16。只体验上游主题时，套件一次安装即可。使用本分支的玻璃效果需要再导入一次 ZIP。旧说明指向 .2，其同名 EXE 内置的主题版本不同。
 
-1. 核对 ZIP 的 SHA-256 与随包提供的 `.sha256` 一致。PowerShell 可在下载目录运行 `(Get-FileHash -Algorithm SHA256 '.\qqnt-liuli-theme-1.3.5+snowlora.24.zip').Hash`。
-2. 保留 ZIP 原样，在 **QQ 设置 → SnowLora → 插件管理 → 从本地安装** 中选中它。核对文件名和目标版本 `1.3.5+snowlora.24`，点击 **安装**。从上游版升级时，确认卡会显示旧版到新版的替换关系。
-3. 确认「琉璃主题」已启用，完全退出并重新启动 QQ，在 **QQ 设置 → 琉璃 → 外观** 检查「液态玻璃」。想恢复上一版时，在插件管理中选择 **回滚**，或再次从本地安装[上游 .16 ZIP](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/download/v1.3.5%2Bsnowlora.16/qqnt-liuli-theme-1.3.5%2Bsnowlora.16.zip)，然后重启 QQ。回滚备份只保留最近一次替换的插件文件。
+1. 保留 ZIP 原样，在 **QQ 设置 → SnowLora → 插件管理 → 从本地安装** 中选中它（与上游 Release 的路径相同）。从上游版升级时，确认卡会显示旧版到新版的替换关系。
+2. 确认「琉璃主题」已启用，完全退出并重新启动 QQ，在 **QQ 设置 → 琉璃 → 外观** 检查「液态玻璃」。
+
+> 想先核对文件时，可选：PowerShell 在下载目录运行 `(Get-FileHash -Algorithm SHA256 '.\qqnt-liuli-theme-1.3.5+snowlora.27.zip').Hash`，与随包的 `.sha256` 比对。这一步是可选项，上游的安装路径没有它。
+
+想恢复上一版时，在插件管理中选择 **回滚**，或再次从本地安装[上游 .16 ZIP](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/download/v1.3.5%2Bsnowlora.16/qqnt-liuli-theme-1.3.5%2Bsnowlora.16.zip)，然后重启 QQ。回滚备份只保留最近一次替换的插件文件。
 
 上游默认 `main` 分支与 .16 发布页对应 SnowLora。使用 LiteLoaderQQNT 的读者可在独立分支找到其 `1.3.5` 清单和旧版专用安装器。[LiteLoader 分支](https://github.com/LilycleHeart/qqnt-liuli-theme/tree/liteloader) · [LiteLoader v1.3.5 发布页](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/tag/v1.3.5)
 
