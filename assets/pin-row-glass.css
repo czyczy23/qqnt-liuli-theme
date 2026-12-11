@@ -114,6 +114,20 @@ body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface {
   overflow: hidden;
 }
 
+/* 菜单本体那一层：右键菜单不是只有 ::before 一层——它自己身上还压着面板色
+ * rgba(var(--ll-acrylic), var(--ll-glass-fill))，::before 才是 var(--ll-menu-bg)。
+ * .26 只抄了 ::before，于是底板比菜单亮一档（实机反馈）。这里用同一个变量把这一层补上，
+ * 叠在底板背景之上、轮廓高光之下；仍然是同一套变量，不另设数值。 */
+body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: rgba(var(--ll-acrylic), var(--ll-glass-fill, var(--ll-material-opacity)));
+  pointer-events: none;
+}
+
 /* 轮廓高光：与面板/表情回应行同一张贴图（renderer/liquid-glass.js 的 highlightFor），
  * 位置、圆角、混合模式、透明度都照已认可的玻璃走。 */
 .liuli-fold-row__rim {

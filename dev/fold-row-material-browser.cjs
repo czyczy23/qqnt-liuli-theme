@@ -1,11 +1,10 @@
 'use strict';
 
-/* 折叠条底板 vs 右键菜单浮层：材质逐项比对 + 暗线规则级检查。
+/* 折叠条底板 vs 右键菜单：整叠层比对（计算值）+ 同背景同位置像素比对 + 暗线检查。
  *
- * 页一（并排对照）：同一个夹具里放折叠条与 .q-context-menu，两边的材质都来自
- *   assets/layout.css:896-906 那一串变量；脚本只读计算值并比对，不改任何样式。
- * 页二（暗线）：只摆「折叠条（圆角 0、背景透明、两条 1px inset 内线）+ 底板」，
- *   不带主题其它层，用两份截图量行上下 10px 带里还有几行暗线。
+ * 页一：一个夹具里同时放折叠条与 .q-context-menu，逐层读计算值（本体 / ::before / ::after / 子项）。
+ * 页二、页三：同一张亮青色壁纸、同一个矩形，先只画底板、再只画菜单，逐像素比。
+ * 页四（暗线）：只有折叠条与底板，来回切 QQ 那两条 1px inset 内线。
  *
  * 用法：node dev/fold-row-material-browser.cjs <playwright> <chromium> <outDir>
  */
@@ -24,10 +23,8 @@ const { chromium } = require(pwPath);
 const css = name => fs.readFileSync(path.join(root, 'assets', name), 'utf8');
 const js = name => fs.readFileSync(path.join(root, 'renderer', name), 'utf8');
 
-// 顺序照 index.html：基础 → 材质 → 浮层 → 折叠条。
 const THEME_CSS = ['liuli.css', 'liquid-glass.css', 'layout.css', 'pin-row-glass.css'].map(css).join('\n');
-// index.js 写进 body 的那几个变量（设置里的不透明度 / 模糊折算出来的），真实值域见 renderer/index.js:1832。
-const FLOAT_VARS = {
+const GLASS_VARS = {
   '--ll-float-bg': 'rgba(31, 47, 49, 0.62)',
   '--ll-menu-bg': 'rgba(31, 47, 49, 0.62)',
   '--ll-float-blur': 'blur(28px) saturate(1.6)',
@@ -36,16 +33,17 @@ const FLOAT_VARS = {
   '--ll-glass-blur': 'saturate(1.6) blur(4.7px)',
   '--ll-glass-fill': '0.143'
 };
+// 实机那张图是亮青色壁纸压在会话列表上：用同一档亮度，玻璃叠出来的明暗才可比。
+const WALLPAPER = 'linear-gradient(180deg, #45cbd8 0%, #33b0c4 45%, #2496ae 100%)';
+const BOX = { x: 60, y: 90, w: 240, h: 36 };
 
 const ITEMS = Array.from({ length: 8 }, (_, i) =>
-  `<div class="recent-contact-item" role="option">
-     <div class="avatar"><span>${i + 1}</span></div>
+  `<div class="recent-contact-item" role="option"><div class="avatar"><span>${i + 1}</span></div>
      <div class="item-main"><div class="item-title"><span class="nick">会话 ${i + 1}</span></div>
-       <div class="item-sub"><span class="preview">后面那一行透出来的预览文字 ${i + 1}</span></div></div>
-     <div class="secondary-info"><span class="time">12:0${i % 10}</span></div>
-   </div>`).join('');
+     <div class="item-sub"><span class="preview">后面那一行透出来的预览文字 ${i + 1}</span></div></div>
+     <div class="secondary-info"><span class="time">12:0${i % 10}</span></div></div>`).join('');
 
-const BAR = (state) => {
+const BAR = state => {
   const expanded = state === 'expanded';
   const text = expanded ? '折叠置顶聊天' : '28个置顶聊天';
   return `<div class="pin-collapse-bar recent-contact-list__pin-bar" id="foldBar" role="button" tabindex="0"
@@ -63,32 +61,9 @@ const MENU = `<div class="q-context-menu" id="refMenu">
     <div class="q-context-menu-item"><span class="q-context-menu-item__text">标记已读</span></div>
   </div>`;
 
-function fixture(state) {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>fold-row-material</title></head>
-<body data-liuli-dark="1">
-<div id="app"><div class="global-container"><div class="container-content">
-  <div class="recent-contact">
-    <div class="contact-top-bar"><span>消息</span></div>
-    <div class="list-toggler">
-      <div class="q-scroll-view recent-contact-list" id="scroller">
-        <div class="viewport-list"><div class="viewport-list__inner">
-          <div class="viewport-list__placeholder" style="height:0px"></div>
-          ${ITEMS}
-        </div></div>
-      </div>
-      ${BAR(state)}
-    </div>
-  </div>
-  <div class="right-sidebar"><div class="group-box"><span>群资料</span></div></div>
-</div></div>${MENU}</div>
-</body></html>`;
-}
-
-const FIXTURE_CSS = `
+const BASE_CSS = `
   html, body { margin: 0; height: 100%; background: transparent; }
-  #app { position: relative; width: 100%; height: 100%; overflow: hidden; }
-  #app::before { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, #2a8fa0 0%, #1f7686 55%, #17616f 100%); }
-  .global-container, .container-content { display: flex; height: 100%; }
+  #app { position: fixed; inset: 0; background-image: ${WALLPAPER}; }
   .recent-contact { width: 320px; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; }
   .contact-top-bar { height: 34px; display: flex; align-items: center; padding: 0 12px; font: 13px/1 system-ui; }
   .list-toggler { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -97,7 +72,7 @@ const FIXTURE_CSS = `
   .recent-contact-item .avatar { width: 34px; height: 34px; border-radius: 50%; background: rgba(127,127,127,.28); display: flex; align-items: center; justify-content: center; }
   .item-main { flex: 1; min-width: 0; }
   .item-sub .preview { opacity: .72; }
-  /* 真机探针读到的折叠条：240×36 级别、圆角 0、背景透明、两条 1px inset 内线。 */
+  /* 真机探针读到的折叠条（.25 导出）：两个类名同一个 div、圆角 0、背景透明、两条 1px inset 内线。 */
   .pin-collapse-bar { flex: none; position: relative; display: flex; align-items: center; justify-content: center;
     gap: 6px; height: 36px; margin: 0 4px; font: 12px/1 system-ui; cursor: pointer;
     border-radius: 0; background: rgba(0, 0, 0, 0);
@@ -107,31 +82,34 @@ const FIXTURE_CSS = `
   .pin-collapse-bar__icon svg, .pin-collapse-bar__arrow svg { width: 12px; height: 12px; }
   .pin-collapse-bar__arrow svg path { fill: currentColor; }
   .pin-collapse-bar__text { max-width: 60%; }
-  .right-sidebar { width: 220px; height: 100%; box-sizing: border-box; }
-  .group-box { width: 100%; height: 300px; padding: 12px; box-sizing: border-box; font: 13px/1 system-ui; }
-  /* 右键菜单放到会话面板右侧，两张玻璃同框。 */
-  #refMenu { position: fixed; left: 360px; top: 240px; width: 190px; padding: 6px; box-sizing: border-box;
-    font: 13px/1 system-ui; }
+  #refMenu { position: fixed; left: 360px; top: 240px; width: 190px; padding: 6px; box-sizing: border-box; font: 13px/1 system-ui; }
   .q-context-menu-item { padding: 8px 10px; border-radius: 8px; }
 `;
 
-async function boot(page, state) {
-  await page.setContent(fixture(state));
-  await page.addStyleTag({ content: FIXTURE_CSS });
+async function addTheme(page) {
+  await page.addStyleTag({ content: BASE_CSS });
   await page.addStyleTag({ content: THEME_CSS });
-  // 夹具把同一组变量写到 * 与 ::before 上，保证折叠条与菜单浮层拿到完全相同的值；
-  // 真机里这些变量由 renderer/index.js 写在 body 上，两个元素都在同一棵子树里。
   await page.addStyleTag({
-    content: '*, ::before, ::after { ' + Object.entries(FLOAT_VARS).map(([k, v]) => k + ': ' + v + ';').join(' ') + ' }'
+    content: '*, ::before, ::after { ' + Object.entries(GLASS_VARS).map(([k, v]) => k + ': ' + v + ';').join(' ') + ' }'
   });
+}
+
+async function stackComputed(browser, report) {
+  const page = await browser.newPage({ viewport: { width: 900, height: 620 }, deviceScaleFactor: 1 });
+  await page.setContent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head>
+<body data-liuli-dark="1"><div id="app"><div class="global-container"><div class="container-content">
+  <div class="recent-contact"><div class="contact-top-bar"><span>消息</span></div>
+    <div class="list-toggler"><div class="q-scroll-view recent-contact-list"><div class="viewport-list">
+      <div class="viewport-list__inner">${ITEMS}</div></div></div>${BAR('collapsed')}</div></div>
+  <div class="right-sidebar"></div>
+</div></div>${MENU}</div></body></html>`);
+  await addTheme(page);
   await page.addScriptTag({ content: js('liquid-glass.js') });
   await page.addScriptTag({ content: js('fold-row-ink.js') });
   await page.addScriptTag({ content: js('pin-row-glass.js') });
   await page.evaluate(() => {
-    window.LiuliGlass.apply({
-      enabled: true, strength: 44, edge: 28, dispersion: 0.55, depthEffect: true,
-      highlight: true, highlightAngle: 45, highlightFalloff: 1, ringWidth: 1, minSize: 20
-    });
+    window.LiuliGlass.apply({ enabled: true, strength: 44, edge: 28, dispersion: 0.55, depthEffect: true,
+      highlight: true, highlightAngle: 45, highlightFalloff: 1, ringWidth: 1, minSize: 20 });
     window.LiuliGlass.refresh();
     window.dispatchEvent(new Event('resize'));
   });
@@ -145,22 +123,93 @@ async function boot(page, state) {
     if (done) break;
     await page.waitForTimeout(100);
   }
+  await page.waitForTimeout(150);
+
+  const read = (sel, pseudo) => page.evaluate(([s, p]) => {
+    const node = document.querySelector(s);
+    if (!node) return null;
+    const cs = getComputedStyle(node, p || null);
+    return {
+      backgroundColor: cs.backgroundColor,
+      backgroundImage: cs.backgroundImage,
+      backdropFilter: cs.backdropFilter || cs.webkitBackdropFilter,
+      borderTopWidth: cs.borderTopWidth,
+      borderTopStyle: cs.borderTopStyle,
+      borderRadius: cs.borderTopLeftRadius,
+      boxShadow: cs.boxShadow,
+      opacity: cs.opacity
+    };
+  }, [sel, pseudo]);
+
+  report.stack = {
+    menu: {
+      self: await read('#refMenu'),
+      before: await read('#refMenu', '::before'),
+      item: await read('#refMenu .q-context-menu-item')
+    },
+    plate: {
+      self: await read('.liuli-fold-row-surface'),
+      after: await read('.liuli-fold-row-surface', '::after'),
+      rim: await read('.liuli-fold-row__rim')
+    }
+  };
+  const shot = path.join(outDir, 'stack-side-by-side.png');
+  await page.screenshot({ path: shot });
+  report.stackShot = shot;
+  await page.close();
 }
 
-const readMaterial = (page, selector, pseudo) => page.evaluate(([sel, ps]) => {
-  const node = document.querySelector(sel);
-  if (!node) return null;
-  const cs = getComputedStyle(node, ps || null);
-  return {
-    backgroundColor: cs.backgroundColor,
-    backgroundImage: cs.backgroundImage,
-    backdropFilter: cs.backdropFilter || cs.webkitBackdropFilter,
-    border: cs.border,
-    borderRadius: cs.borderTopLeftRadius,
-    boxShadow: cs.boxShadow,
-    color: cs.color
-  };
-}, [selector, pseudo]);
+function meanColor(image, box) {
+  let r = 0; let g = 0; let b = 0; let n = 0;
+  for (let y = box.y; y < box.y + box.h; y += 1) {
+    for (let x = box.x; x < box.x + box.w; x += 1) {
+      const p = png.pixel(image, x, y);
+      r += p[0]; g += p[1]; b += p[2]; n += 1;
+    }
+  }
+  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+}
+
+async function renderIsolated(browser, kind, file) {
+  const page = await browser.newPage({ viewport: { width: 400, height: 220 }, deviceScaleFactor: 1 });
+  const inner = kind === 'plate'
+    ? `<div class="recent-contact" style="position:fixed;left:${BOX.x}px;top:${BOX.y}px;width:${BOX.w}px">
+         <div class="pin-collapse-bar" id="foldBar" data-liuli-fold-row="1" role="button" tabindex="0" aria-expanded="false"
+              style="position:relative;height:${BOX.h}px;margin:0;border-radius:0;background:rgba(0,0,0,0);box-shadow:none">
+           <div class="liuli-fold-row-surface"></div>
+           <span class="pin-collapse-bar__text" style="visibility:hidden">28个置顶聊天</span>
+         </div>
+       </div>`
+    : `<div class="q-context-menu" id="refMenu"
+            style="position:fixed;left:${BOX.x}px;top:${BOX.y}px;width:${BOX.w}px;height:${BOX.h}px;padding:0;box-sizing:border-box">
+         <div class="q-context-menu-item" style="visibility:hidden">x</div>
+       </div>`;
+  await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body data-liuli-dark="1"><div id="app"></div>${inner}</body></html>`);
+  await addTheme(page);
+  if (kind === 'plate') {
+    await page.addScriptTag({ content: js('liquid-glass.js') });
+    await page.addScriptTag({ content: js('fold-row-ink.js') });
+    await page.addScriptTag({ content: js('pin-row-glass.js') });
+    await page.evaluate(() => {
+      window.LiuliGlass.apply({ enabled: true, strength: 44, edge: 28, dispersion: 0.55, depthEffect: true,
+        highlight: true, highlightAngle: 45, highlightFalloff: 1, ringWidth: 1, minSize: 20 });
+      window.LiuliGlass.refresh();
+    });
+    await page.waitForFunction(() => !!document.querySelector('[data-liuli-fold-row="1"]'), null, { timeout: 20000 });
+  }
+  await page.waitForTimeout(250);
+  const ink = kind === 'plate'
+    ? await page.evaluate(() => {
+      const row = document.querySelector('[data-liuli-fold-row="1"]');
+      return row ? getComputedStyle(row).color : null;
+    })
+    : null;
+  const shot = path.join(outDir, file);
+  await page.screenshot({ path: shot });
+  const image = png.decode(fs.readFileSync(shot));
+  await page.close();
+  return { image, ink };
+}
 
 function contrast(a, b) {
   const lin = c => {
@@ -173,57 +222,44 @@ function contrast(a, b) {
   return Number(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)).toFixed(2));
 }
 
-async function materialCheck(browser, report) {
-  const page = await browser.newPage({ viewport: { width: 900, height: 620 }, deviceScaleFactor: 1 });
-  await boot(page, 'collapsed');
-  await page.waitForTimeout(200);
-
-  const plate = await readMaterial(page, '.liuli-fold-row-surface');
-  const menuBefore = await readMaterial(page, '#refMenu', '::before');
-  const menuSelf = await readMaterial(page, '#refMenu');
-  const shotPath = path.join(outDir, 'material-side-by-side.png');
-  await page.screenshot({ path: shotPath });
-  const image = png.decode(fs.readFileSync(shotPath));
-
-  // 字色对比度：按渲染像素估——取文字矩形里亮度最靠边的一尾当墨色，中位数当底板。
-  const labelBox = await page.evaluate(() => {
-    const t = document.querySelector('.pin-collapse-bar__text').getBoundingClientRect();
-    return { x: t.left, y: t.top, w: t.width, h: t.height };
-  });
-  const pixels = [];
-  for (let y = Math.round(labelBox.y); y < Math.round(labelBox.y + labelBox.h); y += 1) {
-    for (let x = Math.round(labelBox.x); x < Math.round(labelBox.x + labelBox.w); x += 1) {
-      const p = png.pixel(image, x, y);
-      pixels.push([p[0], p[1], p[2]]);
+async function pixelCompare(browser, report) {
+  const plateRender = await renderIsolated(browser, 'plate', 'pixel-plate.png');
+  const menuRender = await renderIsolated(browser, 'menu', 'pixel-menu.png');
+  const plate = plateRender.image;
+  const menu = menuRender.image;
+  const probe = { x: BOX.x + 4, y: BOX.y + 6, w: BOX.w - 8, h: BOX.h - 12 };
+  const pa = meanColor(plate, probe);
+  const pm = meanColor(menu, probe);
+  let diff = 0;
+  let maxChannel = 0;
+  let total = 0;
+  for (let y = probe.y; y < probe.y + probe.h; y += 1) {
+    for (let x = probe.x; x < probe.x + probe.w; x += 1) {
+      const a = png.pixel(plate, x, y);
+      const b = png.pixel(menu, x, y);
+      const d = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+      if (d > maxChannel) maxChannel = d;
+      if (d > 8) diff += 1;
+      total += 1;
     }
   }
-  const lumOf = p => 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-  pixels.sort((a, b) => lumOf(a) - lumOf(b));
-  const median = pixels[Math.floor(pixels.length / 2)];
-  const tail = Math.max(1, Math.round(pixels.length * 0.12));
-  const darkest = pixels.slice(0, tail).reduce((acc, p) => [acc[0] + p[0] / tail, acc[1] + p[1] / tail, acc[2] + p[2] / tail], [0, 0, 0]).map(Math.round);
-  const brightest = pixels.slice(-tail).reduce((acc, p) => [acc[0] + p[0] / tail, acc[1] + p[1] / tail, acc[2] + p[2] / tail], [0, 0, 0]).map(Math.round);
-  const pick = contrast(darkest, median) >= contrast(brightest, median) ? darkest : brightest;
-
-  report.material = {
-    plate,
-    menuBefore,
-    menuSelf,
-    same: {
-      backgroundImage: plate.backgroundImage === menuBefore.backgroundImage,
-      backdropFilter: plate.backdropFilter === menuBefore.backdropFilter,
-      backgroundAlpha: (plate.backgroundColor.match(/[\d.]+/g) || []).slice(-1)[0]
-        === (menuBefore.backgroundColor.match(/[\d.]+/g) || []).slice(-1)[0],
-      border: plate.border === menuBefore.border
-    },
-    ink: { text: await page.evaluate(() => getComputedStyle(document.querySelector('[data-liuli-fold-row="1"]')).color) },
-    contrast: { plate: median, ink: pick, ratio: contrast(pick, median) },
-    shot: shotPath
+  report.pixels = {
+    box: probe,
+    plateMean: pa,
+    menuMean: pm,
+    meanDelta: pa.map((v, i) => v - pm[i]),
+    maxChannelDiff: maxChannel,
+    diffPixels: diff,
+    totalPixels: total,
+    plateInk: plateRender.ink,
+    contrast: (() => {
+      const nums = (plateRender.ink || '').match(/[\d.]+/g);
+      if (!nums || nums.length < 3) return null;
+      return contrast([Number(nums[0]), Number(nums[1]), Number(nums[2])], pa);
+    })()
   };
-  await page.close();
 }
 
-/* 暗线规则级检查：只有折叠条与底板，没有主题其它层。 */
 async function darkLineCheck(browser, report) {
   const page = await browser.newPage({ viewport: { width: 420, height: 200 }, deviceScaleFactor: 1 });
   await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body>
@@ -236,7 +272,7 @@ async function darkLineCheck(browser, report) {
     content: `body{margin:0;background:linear-gradient(180deg,#2a8fa0,#17616f)}
       .pin-collapse-bar{position:relative;display:flex;height:36px;border-radius:0;background:rgba(0,0,0,0);
         box-shadow: inset 0 1px 0 rgb(63,72,74), inset 0 -1px 0 rgb(63,72,74);}
-      body[data-fixed] .pin-collapse-bar{box-shadow:none;} `
+      body[data-fixed] .pin-collapse-bar{box-shadow:none;}`
   });
   const shot = async tag => {
     const p = path.join(outDir, 'darkline-' + tag + '.png');
@@ -247,7 +283,6 @@ async function darkLineCheck(browser, report) {
   await page.evaluate(() => { document.body.setAttribute('data-fixed', '1'); });
   await page.waitForTimeout(120);
   const withoutLines = await shot('fixed');
-
   const box = await page.evaluate(() => {
     const b = document.getElementById('foldBar').getBoundingClientRect();
     return { x: b.left, y: b.top, w: b.width, h: b.height };
@@ -255,21 +290,16 @@ async function darkLineCheck(browser, report) {
   const audit = image => {
     const top = Math.round(box.y);
     const bottom = Math.round(box.y + box.h);
-    // 只量圆角两端：中间那 1px 线被 0.9 不透明的底板盖住了，圆角三角形里才是原色。
     const left = Math.round(box.x);
     const right = Math.round(box.x + box.w);
     const cornerX = [];
     for (let x = left + 1; x <= left + 13; x += 1) cornerX.push(x);
     for (let x = right - 13; x <= right - 1; x += 1) cornerX.push(x);
-    const x0 = cornerX[0];
-    const x1 = cornerX[cornerX.length - 1];
     const rowMedian = y => {
-      const v = [];
-      for (const x of cornerX) {
+      const v = cornerX.map(x => {
         const p = png.pixel(image, x, y);
-        v.push((p[0] + p[1] + p[2]) / 3);
-      }
-      v.sort((a, b) => a - b);
+        return (p[0] + p[1] + p[2]) / 3;
+      }).sort((a, b) => a - b);
       return v[Math.floor(v.length / 2)];
     };
     const rows = [];
@@ -284,22 +314,15 @@ async function darkLineCheck(browser, report) {
     }
     return { darkRows: dark, maxDrop: Number(maxDrop.toFixed(1)) };
   };
-  const diffCount = (() => {
-    let n = 0;
-    for (let y = 0; y < withLines.height; y += 1) {
-      for (let x = 0; x < withLines.width; x += 1) {
-        const a = png.pixel(withLines, x, y);
-        const b = png.pixel(withoutLines, x, y);
-        if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > 6) n += 1;
-      }
+  let diffPixels = 0;
+  for (let y = 0; y < withLines.height; y += 1) {
+    for (let x = 0; x < withLines.width; x += 1) {
+      const a = png.pixel(withLines, x, y);
+      const b = png.pixel(withoutLines, x, y);
+      if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > 6) diffPixels += 1;
     }
-    return n;
-  })();
-  report.darkLine = {
-    qq: audit(withLines),
-    fixed: audit(withoutLines),
-    diffPixels: diffCount
-  };
+  }
+  report.darkLine = { qq: audit(withLines), fixed: audit(withoutLines), diffPixels };
   await page.close();
 }
 
@@ -308,13 +331,10 @@ async function darkLineCheck(browser, report) {
     executablePath: chromiumPath,
     args: ['--force-color-profile=srgb', '--disable-lcd-text', '--hide-scrollbars']
   });
-  const report = { errors: [] };
-  const pagesErrors = [];
-  const listener = e => pagesErrors.push(String(e));
-  chromium.on ? null : null;
-  await materialCheck(browser, report);
+  const report = {};
+  await stackComputed(browser, report);
+  await pixelCompare(browser, report);
   await darkLineCheck(browser, report);
-  report.errors = pagesErrors;
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
   await browser.close();
