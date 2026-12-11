@@ -2,8 +2,16 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { LABELS, MAX_ROW_HEIGHT, MIN_ROW_WIDTH, chooseRow, chooseArrow, normalizeLabel, isLabel } =
-  require('../renderer/pin-row-glass.js');
+const {
+  LABELS,
+  MAX_ROW_HEIGHT,
+  MIN_ROW_WIDTH,
+  chooseRow,
+  chooseArrow,
+  normalizeLabel,
+  isLabel,
+  isCollapsedLabel
+} = require('../renderer/pin-row-glass.js');
 
 const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 const row = { rect: box(0, 300, 320, 34), textRect: box(120, 305, 84, 22) };
@@ -65,4 +73,31 @@ test('箭头优先图形元素，其次类名像箭头的，同档取最靠右',
   // 带文字的节点是文案容器，不能当箭头。
   assert.equal(chooseArrow([{ tag: 'SPAN', className: '', rect: box(200, 307, 40, 12), text: '展开置顶聊天' }]), null);
   assert.equal(chooseArrow([]), null);
+});
+
+test('折叠后的「N 个置顶聊天」汇总行与折叠行同等识别', () => {
+  assert.equal(isLabel('33个置顶聊天'), true);
+  assert.equal(isLabel('1 个置顶聊天'), true);
+  assert.equal(isLabel('33个置顶聊天记录'), false);
+  assert.equal(isLabel('置顶聊天'), false);
+  assert.equal(isLabel('33个'), false);
+  assert.equal(isCollapsedLabel('33个置顶聊天'), true);
+  assert.equal(isCollapsedLabel('折叠置顶聊天'), false);
+});
+
+test('折叠后的汇总行按会话行渲染，但不算「会话行里的预览文字」', () => {
+  const summary = { ...row, arrowRect: arrow(256).rect };
+  // 折叠行：不能是会话行，否则会被排除。
+  assert.equal(chooseRow([{ ...summary, session: true }]), null);
+  // 汇总行：session 传 false，仍要命中。
+  assert.ok(chooseRow([{ ...summary, session: false }]));
+});
+
+test('头像是图片，不能顶掉右侧箭头', () => {
+  const candidates = [
+    { tag: 'IMG', className: 'avatar', rect: box(10, 305, 34, 34), text: '' },
+    { tag: 'svg', className: '', rect: box(300, 311, 12, 12), text: '' }
+  ];
+  assert.equal(chooseArrow(candidates).rect.left, 300);
+  assert.equal(chooseArrow([{ tag: 'IMG', className: 'avatar', rect: box(10, 305, 34, 34), text: '' }]).rect.left, 10);
 });
