@@ -29,10 +29,10 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
     await page.addScriptTag({ content: `(()=>{
       const total=64,size=24,row=${row.toString()};
       const scroller=document.querySelector('.q-scroll-view'),inner=document.querySelector('.viewport-list__inner');
-      window.nativeRows=new Map();window.nativeClicks=[];window.configWrites=0;
+      window.nativeRows=new Map();window.nativeClicks=[];
       for(let i=0;i<total;i++) { const box=document.createElement('div');box.innerHTML=row(i);const node=box.firstElementChild;
         node.addEventListener('click',()=>window.nativeClicks.push(i));window.nativeRows.set(i,node); }
-      window.options={group:true,color:true,collapsed:false,onToggleCollapsed:()=>window.configWrites++};
+      window.options={group:true,color:true};
       window.renderRange=(from,scrollTop)=>{
         document.querySelector('#top').style.height=from*64+'px';
         inner.replaceChildren(...Array.from({length:size},(_,i)=>window.nativeRows.get(from+i)));
@@ -42,15 +42,14 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
       window.readGeometry=()=>{
         const root=document.querySelector('.recent-contact'),rows=[...inner.children],rects=rows.map(node=>node.getBoundingClientRect());
         return {itemHeight:document.querySelector('.viewport-list__measure>.recent-contact-item').getBoundingClientRect().height,
-          prefix:root.getAttribute('data-liuli-pin-prefix'),padding:parseFloat(getComputedStyle(document.querySelector('.viewport-list')).paddingTop),
+          padding:parseFloat(getComputedStyle(document.querySelector('.viewport-list')).paddingTop),
           scrollTop:scroller.scrollTop,scrollHeight:scroller.scrollHeight,clientHeight:scroller.clientHeight,
           firstOffset:rects[0].top-scroller.getBoundingClientRect().top+scroller.scrollTop,
           strides:rects.slice(1).map((rect,i)=>rect.top-rects[i].top),heights:rects.map(rect=>rect.height),
           selectedTop:inner.querySelector('[data-contact-id="16"]')?.getBoundingClientRect().top,
           recycledMarks:[...nativeRows.values()].filter(node=>!node.isConnected && node.hasAttribute('data-liuli-pin')).length,
-          header:root.querySelector('.liuli-pin-heading')?.getBoundingClientRect().toJSON(),
           surface:root.querySelector('.liuli-pin-surface')?.getBoundingClientRect().toJSON(),
-          identities:rows.every(node=>window.nativeRows.get(Number(node.dataset.contactId))===node),configWrites:window.configWrites};
+          identities:rows.every(node=>window.nativeRows.get(Number(node.dataset.contactId))===node)};
       };
     })();` });
     await page.addScriptTag({ content: source });
@@ -64,17 +63,14 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
         const sample = await page.evaluate(() => window.readGeometry());
         report.samples.push({ width, from, requestedTop: top, ...sample }); samples.push(sample);
         assert.equal(sample.itemHeight, 64, 'Hidden native measurement changed');
-        assert.equal(sample.prefix, null);
-        assert.equal(sample.header, undefined);
         assert.equal(sample.recycledMarks, 0);
         assert.equal(sample.padding, 0);
-        assert(sample.heights.every(height => height === 64), 'The header inflated a virtual row');
+        assert(sample.heights.every(height => height === 64), 'Theme paint inflated a virtual row');
         assert(sample.strides.every(stride => Math.abs(stride - 64) < .01), 'Rendered rows diverge from native stride');
         assert(Math.abs(sample.firstOffset - (from * 64)) < .01, 'Header offset depends on the rendered range');
         assert.equal(sample.scrollTop, top, 'Bottom scrolling no longer reaches its requested coordinate');
         assert.equal(sample.scrollHeight, 64 * 64);
         assert(sample.identities, 'Theme replaced a native row');
-        assert.equal(sample.configWrites, 0, 'Scrolling wrote the collapse preference');
         if (top === 0) { assert.equal(sample.surface.y, 0); assert.equal(sample.surface.height, 128); }
         if (from >= 2) assert.equal(sample.surface, undefined);
       }
@@ -85,13 +81,13 @@ const row = index => `<div class="recent-contact-item${index < 2 ? ' recent-cont
       const first=window.nativeRows.get(0),top=first.getBoundingClientRect().top;
       for(const offset of [0,4,27]) first.dispatchEvent(new MouseEvent('click',{bubbles:true,clientY:top+offset}));
     });
-    assert.deepEqual(await page.evaluate(() => window.nativeClicks), [0, 0, 0], 'Normal first-row clicks were captured as the header');
+    assert.deepEqual(await page.evaluate(() => window.nativeClicks), [0, 0, 0], 'A normal first-row click was not preserved');
     for (const method of ['clear', 'dispose']) {
       await page.evaluate(() => window.__liuliPinGroups.apply(window.options));
       const cleared = await page.evaluate(method => {
         window.__liuliPinGroups[method]();
         const root=document.querySelector('.recent-contact'),rows=[...document.querySelector('.viewport-list__inner').children];
-        return {ownNodes:root.querySelectorAll('.liuli-pin-heading,.liuli-pin-surface,[data-liuli-pin],[data-liuli-pin-count]').length,
+        return {ownNodes:root.querySelectorAll('.liuli-pin-surface,[data-liuli-pin]').length,
           attrs:[...root.attributes].filter(attr=>attr.name.startsWith('data-liuli-pin')).length,
           padding:getComputedStyle(document.querySelector('.viewport-list')).paddingTop,
           styles:rows.map(node=>node.style.cssText),identities:rows.every(node=>node===window.nativeRows.get(Number(node.dataset.contactId)))};

@@ -31,7 +31,6 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
       window.button = inner.querySelector('button');
       window.clicks = [];
       window.bubbled = 0;
-      window.configWrites = 0;
       window.scrollWrites = 0;
       window.mode = 'hide';
       window.folded = false;
@@ -58,10 +57,9 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
     const state = () => page.evaluate(() => ({
       roles: pins.map(row => row.getAttribute('data-liuli-pin')),
       surface: !!document.querySelector('.liuli-pin-surface'),
-      oldHeader: document.querySelectorAll('.liuli-pin-heading,[data-liuli-pin-collapsed]').length,
-      scrollTop: scroller.scrollTop, configWrites, scrollWrites
+      scrollTop: scroller.scrollTop, scrollWrites
     }));
-    const expected = (roles, surface) => ({ roles, surface, oldHeader: 0, scrollTop: 12, configWrites: 0, scrollWrites: 0 });
+    const expected = (roles, surface) => ({ roles, surface, scrollTop: 12, scrollWrites: 0 });
     await settle(page);
     assert.deepEqual(await state(), expected(['first','mid','last'], true));
     await page.evaluate(() => { pins[0].hidden = true; pins[2].style.visibility = 'hidden'; });
@@ -172,7 +170,7 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
     assert.deepEqual(await state(), expected([null,null,null], false));
     assert.deepEqual(errors, []);
     const report = { nativeTrustedClicks: 4, bubbled: 4, scrollTop: 12, themeScrollWrites: 0,
-      configWrites: 0, pillSamples: samples, selectedFallbacks: cssCases, recycledRowsClean: true, pageErrors: errors };
+      pillSamples: samples, selectedFallbacks: cssCases, recycledRowsClean: true, pageErrors: errors };
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report));

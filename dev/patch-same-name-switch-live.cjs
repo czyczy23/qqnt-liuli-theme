@@ -138,10 +138,7 @@ function installSameNameSwitchCompatibility() {
     if (!item || event.button !== 0 || item.closest('.viewport-list__measure')) return;
     release();
     if (window.__liuliSwitchMotion || document.hidden || motion.reduced ||
-      item.classList.contains('recent-contact-item--selected') || event.target.closest('.liuli-pin-heading')) return;
-    const heading = item.querySelector(':scope > .liuli-pin-heading');
-    const y = event.clientY - item.getBoundingClientRect().top;
-    if (heading && y >= -28 && y < 0) return;
+      item.classList.contains('recent-contact-item--selected')) return;
     const selected = [...document.querySelectorAll('.recent-contact-item--selected')].find(row => !row.closest('.viewport-list__measure'));
     if (window.LiuliQQ?.contactType(item) !== 1 || window.LiuliQQ?.contactType(selected) !== 1) return;
     const name = norm(item.querySelector('.contact-name__text, .contact-name')?.textContent);

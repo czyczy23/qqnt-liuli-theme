@@ -18,16 +18,15 @@ body{margin:0;font:14px sans-serif}.recent-contact{position:relative;width:280px
 const sample = () => {
   const host=document.querySelector('.recent-contact'),inner=host.querySelector('.viewport-list__inner'),scroller=host.querySelector('.q-scroll-view');
   const rect=node=>{if(!node)return null;const value=node.getBoundingClientRect();return [value.x,value.y,value.width,value.height].map(number=>Math.round(number*1000)/1000);};
-  return {prefix:host.getAttribute('data-liuli-pin-prefix'),collapsed:host.getAttribute('data-liuli-pin-collapsed'),scrollTop:scroller.scrollTop,
-    rows:[...inner.children].map(node=>({id:node.dataset.contactId,pin:node.getAttribute('data-liuli-pin'),count:node.getAttribute('data-liuli-pin-count'),rect:rect(node),display:getComputedStyle(node).display,radius:getComputedStyle(node).borderRadius,
-      heading:node.querySelector('.liuli-pin-heading')?{text:node.querySelector('.liuli-pin-heading').textContent,expanded:node.querySelector('.liuli-pin-heading').getAttribute('aria-expanded'),rect:rect(node.querySelector('.liuli-pin-heading'))}:null})),
+  return {scrollTop:scroller.scrollTop,
+    rows:[...inner.children].map(node=>({id:node.dataset.contactId,pin:node.getAttribute('data-liuli-pin'),rect:rect(node),display:getComputedStyle(node).display,radius:getComputedStyle(node).borderRadius})),
     top:rect(host.querySelector('#top')),bottom:rect(host.querySelector('#bottom')),surface:rect(host.querySelector('.liuli-pin-surface')),surfaceStyle:host.querySelector('.liuli-pin-surface')?.style.cssText};
 };
 const settle = page => page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 async function capture(browser, source) {
   const page=await browser.newPage({viewport:{width:700,height:600},reducedMotion:'reduce'});const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.setContent(fixture);await page.addScriptTag({content:source});
-  await page.evaluate(()=>{window.pinOptions={group:true,color:true,collapsed:false};window.applyPins=()=>window.__liuliPinGroups.apply(window.pinOptions);window.applyPins();});await settle(page);
+  await page.evaluate(()=>{window.pinOptions={group:true,color:true};window.applyPins=()=>window.__liuliPinGroups.apply(window.pinOptions);window.applyPins();});await settle(page);
   const snapshots=[];
   async function action(name, fn, arg) {if(fn)await page.evaluate(fn,arg);await settle(page);snapshots.push({name,value:await page.evaluate(sample)});}
   await action('initial');
@@ -42,20 +41,20 @@ async function capture(browser, source) {
   await action('hidden-placeholder',()=>{const top=document.querySelector('#top');top.style.height='256px';top.style.display='none';window.applyPins();});
   await action('unknown-placeholder-class',()=>{const top=document.querySelector('#top');top.style.display='';top.className='unknown-placeholder';window.applyPins();});
   await action('replace-inner',()=>{const old=document.querySelector('.viewport-list__inner'),next=old.cloneNode(false);next.innerHTML='<div class="recent-contact-item recent-contact-item--top" data-contact-id="new"><span class="item__content">New native row</span></div>';old.replaceWith(next);document.querySelector('#top').className='viewport-list__placeholder';document.querySelector('#top').style.height='0px';document.querySelector('.recent-contact').style.transform='';window.applyPins();});
-  await action('replace-root',()=>{const old=document.querySelector('.recent-contact'),next=old.cloneNode(true);for(const node of next.querySelectorAll('.liuli-pin-heading,.liuli-pin-surface'))node.remove();for(const node of [next,...next.querySelectorAll('*')])for(const attr of [...node.attributes])if(attr.name.startsWith('data-liuli-pin'))node.removeAttribute(attr.name);old.replaceWith(next);window.applyPins();});
+  await action('replace-root',()=>{const old=document.querySelector('.recent-contact'),next=old.cloneNode(true);for(const node of next.querySelectorAll('.liuli-pin-surface'))node.remove();for(const node of [next,...next.querySelectorAll('*')])for(const attr of [...node.attributes])if(attr.name.startsWith('data-liuli-pin'))node.removeAttribute(attr.name);old.replaceWith(next);window.applyPins();});
   await action('unpin-last',()=>{document.querySelector('.viewport-list__inner>.recent-contact-item').classList.remove('recent-contact-item--top');document.querySelector('.viewport-list__measure>.recent-contact-item').classList.remove('recent-contact-item--top');window.applyPins();});
   // Reinstall a fresh one-row fixture to isolate duplicate read paths.
   await page.evaluate(()=>window.__liuliPinGroups.dispose());await page.setContent(fixture);await page.addScriptTag({content:source});
-  await page.evaluate(()=>{document.querySelector('[data-contact-id=b]').remove();document.querySelector('[data-contact-id=c]').remove();document.querySelector('#bottom').style.height='0px';window.__liuliPinGroups.apply({group:true,color:true,collapsed:false});});await settle(page);
+  await page.evaluate(()=>{document.querySelector('[data-contact-id=b]').remove();document.querySelector('[data-contact-id=c]').remove();document.querySelector('#bottom').style.height='0px';window.__liuliPinGroups.apply({group:true,color:true});});await settle(page);
   const counts=await page.evaluate(async()=>{
     const original=Element.prototype.getBoundingClientRect,nativeInsert=Node.prototype.insertBefore,reads=[],events=[];
     Element.prototype.getBoundingClientRect=function(...args){const label=this.id||this.dataset.contactId||this.className;reads.push(label);events.push('read:'+label);return original.apply(this,args);};
     Node.prototype.insertBefore=function(node,next){if(node.classList?.contains('liuli-pin-surface'))events.push('insert:surface');return nativeInsert.call(this,node,next);};
     try {
-      window.__liuliPinGroups.apply({group:true,color:true,collapsed:false});const repeatedApply=reads.splice(0);events.length=0;
+      window.__liuliPinGroups.apply({group:true,color:true});const repeatedApply=reads.splice(0);events.length=0;
       document.querySelector('#top').style.height='128px';document.querySelector('.q-scroll-view').dispatchEvent(new Event('scroll'));
       await new Promise(resolve=>requestAnimationFrame(resolve));const boundaryScroll=reads.splice(0);events.length=0;
-      document.querySelector('.liuli-pin-surface')?.remove();window.__liuliPinGroups.apply({group:true,color:true,collapsed:false});const creationOrder=events.slice();
+      document.querySelector('.liuli-pin-surface')?.remove();window.__liuliPinGroups.apply({group:true,color:true});const creationOrder=events.slice();
       return {repeatedApply,boundaryScroll,creationOrder};
     } finally {Element.prototype.getBoundingClientRect=original;Node.prototype.insertBefore=nativeInsert;}
   });
@@ -78,9 +77,6 @@ async function capture(browser, source) {
     };
     for (const { name, value } of report.after.snapshots) {
       assert.deepEqual(value.rows.map(row => row.pin), roles[name], name);
-      assert.equal(value.prefix, null);
-      assert.equal(value.collapsed, null);
-      assert(value.rows.every(row => row.heading === null && row.count === null));
       if (name.startsWith('resize-')) assert.equal(value.surface[2], value.rows[0].rect[2]);
       if (name === 'unpin-last') assert.equal(value.surface, null);
     }
