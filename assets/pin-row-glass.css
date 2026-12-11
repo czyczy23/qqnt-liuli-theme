@@ -1,26 +1,44 @@
 /* ============================================================
- * 琉璃 · 「折叠置顶聊天 / 展开置顶聊天」那一行的玻璃底板
+ * 琉璃 · 置顶区那两行的玻璃底板
  * ------------------------------------------------------------
- * 认行、加底板、写墨色都由 renderer/pin-row-glass.js 负责，这里只给材质。
- * 材质不另配比例：填充、噪声、模糊、圆角、投影全部取面板那一组变量，
- * 边缘高光用引擎烘的轮廓环带（.liuli-glass-highlight），与侧栏面板同一张
- * 贴图、同一个角度和衰减。
+ * 两行都是 QQ 自己的控件：
+ *   · 折叠前：「折叠置顶聊天 / 展开置顶聊天」这一行；
+ *   · 折叠后：置顶区收成的「N 个置顶聊天」那一行。
+ * 认行、加底板、写墨色由 renderer/pin-row-glass.js 与 renderer/fold-row-ink.js 负责，
+ * 这里只给材质。材质不另配比例：填充、噪声、模糊、圆角、边框、边缘高光全部取面板
+ * 那一组变量，边缘高光用引擎烘的轮廓环带（.liuli-fold-row__rim），与侧栏面板同一
+ * 张贴图、同一个角度和衰减。
+ *
+ * 两条硬约束（2026-12-11 实机反馈 .23 之后改成下面这种写法）：
+ *   1. 底板不许在自己的盒子之外画任何东西。.23 用的是面板外投影
+ *      --ll-shadow（0 2px 10px rgba(0,0,0,.24)，--ll-shadow-rgb 是 0,0,0，
+ *      见 assets/liuli.css:35、:39），10px 模糊按行的上下边界铺开，在 34–40px 高的
+ *      行上就是行上方一条、行下方一条暗带。现在 box-shadow 只保留 inset 描边，
+ *      行以外的像素完全由 QQ 的行和它背后的壁纸决定。
+ *   2. 底板不许改 QQ 的定位方式。.23 无条件写 position: relative !important，
+ *      一旦 QQ 这一行本来是 sticky/fixed，官方的定位语义就被顶掉。现在只有计算值
+ *      是 static 时才由 JS 打上 data-liuli-fold-anchor='1'，其余情况一律不动。
  *
  * 关于模糊：.recent-contact 自己带 backdrop-filter，是子树的 backdrop root
- * （assets/selection-glass.css 开头有真机结论），所以底板能采到的背板只有
- * 面板绘制的亚克力，采不到壁纸。这里照样声明面板模糊——变量一旦被引擎写进
- * 透镜滤镜就与面板完全一致，但「底板背后没有壁纸可糊」这件事必须说清楚，
- * 不能把亚克力当成壁纸模糊来宣称。
+ * （assets/selection-glass.css 开头有真机结论），所以底板能采到的背板只有面板绘制
+ * 的亚克力，采不到壁纸。这里照样声明面板那一档模糊——变量一旦被引擎写进透镜滤镜就
+ * 与面板一致——但「底板背后没有壁纸可糊」这件事必须说清楚，不能把亚克力当成壁纸
+ * 模糊来宣称。
  * ============================================================ */
 
 body .recent-contact [data-liuli-fold-row='1'] {
-  position: relative !important;
-  /* 底板是 z-index:0 的绝对层，行自己建栈，底板就不会跑到面板后面去。 */
+  /* 行自己建栈，底板是 z-index:0 的绝对层，不会跑到面板后面去。 */
   isolation: isolate;
   /* 兜底墨色：取不到局部背景时沿用玻璃上的常规前景色，不猜深色或浅色。
    * 变量按主题惯例存 RGB 三元组（和 --ll-on-glass-rgb 一样），这里用 rgb() 消费，
    * 直接把 "27, 32, 39" 写进 color 是无效值，会退回浏览器默认黑。 */
   color: rgb(var(--ll-fold-ink-rgb, var(--ll-on-glass-rgb, 236, 240, 245))) !important;
+}
+
+/* 只有当行本身是 static、撑不出底板的定位上下文时才接管；sticky/fixed 一律不动，
+ * 官方那一行停在哪、怎么跟手，仍然归 QQ。 */
+body .recent-contact [data-liuli-fold-row='1'][data-liuli-fold-anchor='1'] {
+  position: relative !important;
 }
 
 /* 文字和箭头留在底板上面：它们不是 backdrop 的一部分，不能被模糊吃掉。
@@ -35,6 +53,7 @@ body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface {
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  box-sizing: border-box;
   border-radius: var(--ll-radius, 14px);
   /* 填充色永远取面板那一组亚克力；密度默认等于面板，只有在该块壁纸上两档前景色
    * 都够不着 4.6:1 时，renderer/fold-row-ink.js 才把 --ll-fold-fill 往上提。 */
@@ -49,7 +68,11 @@ body .recent-contact [data-liuli-fold-row='1'] > .liuli-fold-row-surface {
    * 已认可的药丸出于同一原因也不做透镜，见 assets/selection-glass.css 开头。 */
   backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur));
   -webkit-backdrop-filter: var(--ll-glass-blur, var(--ll-material-blur));
-  box-shadow: var(--ll-shadow, none);
+  /* 边框：与面板同一层内描边（assets/panel.css:275 用的是 0.08）。
+   * 只写 inset —— 任何外投影都会在行上下各留一条暗带。 */
+  box-shadow: inset 0 0 0 1px rgba(var(--ll-on-glass-rgb, 236, 240, 245), 0.08);
+  /* 轮廓画在底板自己的圆角里，不向外溢。 */
+  overflow: hidden;
 }
 
 /* 轮廓高光：与面板/表情回应行同一张贴图（renderer/liquid-glass.js 的 highlightFor），

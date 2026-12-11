@@ -12,7 +12,11 @@
 (() => {
   'use strict';
   const LABELS = ['折叠置顶聊天', '展开置顶聊天'];
+  // 折叠之后，置顶区收成一行「N 个置顶聊天」（2026-12-11 实机截图里是「33个置顶聊天」）。
+  // 它和折叠行是同一块控件的两种状态，材质必须一致，所以一起认。
+  const COLLAPSED_LABEL = /^\d+\s*个置顶聊天$/;
   const ROW_ATTR = 'data-liuli-fold-row';
+  const ANCHOR_ATTR = 'data-liuli-fold-anchor';
   const LABEL_ATTR = 'data-liuli-fold-label';
   const SURFACE_CLASS = 'liuli-fold-row-surface';
   const ARROW_CLASS = 'liuli-fold-row__arrow';
@@ -41,7 +45,13 @@
   }
 
   function isLabel(value) {
-    return LABELS.includes(normalizeLabel(value));
+    return LABELS.includes(normalizeLabel(value)) || COLLAPSED_LABEL.test(normalizeLabel(value));
+  }
+
+  /* 折叠后的汇总行：文案是「N 个置顶聊天」。它可能就是一条 recent-contact-item，
+   * 所以这类候选要单独放行，不能按「会话行里的预览文字」一并排除。 */
+  function isCollapsedLabel(value) {
+    return COLLAPSED_LABEL.test(normalizeLabel(value));
   }
 
   function visibleBox(node) {
@@ -80,7 +90,9 @@
     if (!usable.length) return null;
     const rank = item => {
       const tag = String(item.tag || '').toLowerCase();
-      if (tag === 'svg' || tag === 'img' || tag === 'use') return 3;
+      // 图片不算箭头：折叠后的汇总行左边是头像，头像是 <img>，箭头在右边。
+      if (tag === 'svg' || tag === 'use' || tag === 'path' || tag === 'polygon') return 3;
+      if (/avatar|portrait|head/i.test(item.className || '')) return 1;
       if (/arrow|chevron|caret|expand|fold|collapse|toggle|icon/i.test(item.className || '')) return 2;
       return 1;
     };
@@ -101,10 +113,23 @@
     return root || null;
   }
 
-  function rowFromLabel(labelEl, rootRect) {
+  /* 从文案往上找行容器。
+   * 普通会话行一律不进去（那是别人的行）；折叠后的汇总行本身就是一条会话行，
+   * 它的行容器就是 .recent-contact-item 本身，所以在 allowSession 时停在它这里，
+   * 而不是停在里面的 .item-main —— 停在 .item-main 会找不到右侧箭头，整行不装饰。 */
+  function rowFromLabel(labelEl, rootRect, allowSession) {
     let best = labelEl;
     for (let node = labelEl.parentElement; node && node !== state.root; node = node.parentElement) {
-      if (node.matches('.viewport-list__inner, .viewport-list, .q-scroll-view, .recent-contact-item')) break;
+      const session = node.classList.contains('recent-contact-item');
+      if (session) {
+        if (!allowSession) break;
+        const sessionBox = visibleBox(node);
+        if (!sessionBox) break;
+        if (sessionBox.height > MAX_ROW_HEIGHT || sessionBox.width > rootRect.width + 1) break;
+        best = node;
+        break;
+      }
+      if (node.matches('.viewport-list__inner, .viewport-list, .q-scroll-view')) break;
       const box = visibleBox(node);
       if (!box) break;
       if (box.height > MAX_ROW_HEIGHT || box.width > rootRect.width + 1) break;
@@ -140,6 +165,7 @@
     dropRim();
     if (row) {
       row.removeAttribute(ROW_ATTR);
+      row.removeAttribute(ANCHOR_ATTR);
       row.style.removeProperty('--ll-fold-ink-rgb');
       row.style.removeProperty('--ll-fold-arrow-ink-rgb');
       for (const surface of row.querySelectorAll(':scope > .' + SURFACE_CLASS)) safeRemove(surface);
@@ -224,11 +250,13 @@
     const labels = [];
     for (const node of root.querySelectorAll('*')) {
       if (node.childElementCount) continue;
-      if (!isLabel(node.textContent)) continue;
-      if (node.closest('.recent-contact-item')) continue; // 会话行里的预览文字
+      const text = normalizeLabel(node.textContent);
+      if (!isLabel(text)) continue;
+      // 会话行里的预览文字一律排除；折叠后的汇总行本身就是一条会话行，单独放行。
+      if (node.closest('.recent-contact-item') && !isCollapsedLabel(text)) continue;
       const box = visibleBox(node);
       if (!box) continue;
-      labels.push({ node, box });
+      labels.push({ node, box, collapsed: isCollapsedLabel(text) });
     }
     if (labels.length !== 1) {
       dropRow();
@@ -237,7 +265,7 @@
     }
 
     const labelEl = labels[0].node;
-    const row = rowFromLabel(labelEl, rootBox);
+    const row = rowFromLabel(labelEl, rootBox, labels[0].collapsed === true);
     const rowBox = visibleBox(row);
     if (!rowBox) {
       dropRow();
@@ -245,12 +273,14 @@
       return state.last;
     }
     const arrow = arrowOf(row, normalizeLabel(labelEl.textContent));
+    const collapsed = labels[0].collapsed === true;
     const chosen = chooseRow([
       {
         rect: rowBox,
         textRect: labels[0].box,
         arrowRect: arrow ? arrow.rect : null,
-        session: !!row.closest('.recent-contact-item')
+        // 折叠后的汇总行按会话行渲染，不能因此被「会话行」这一条排除。
+        session: !!row.closest('.recent-contact-item') && !collapsed
       }
     ]);
     if (!chosen) {
@@ -265,6 +295,10 @@
       state.label = labelEl;
       state.arrow = arrow.node;
       row.setAttribute(ROW_ATTR, '1');
+      // 只在行本身撑不出定位上下文时才接管；sticky/fixed 属于 QQ 的官方定位，
+      // 顶掉它就会改掉这一行停在哪、怎么跟手。
+      row.removeAttribute(ANCHOR_ATTR);
+      if (getComputedStyle(row).position === 'static') row.setAttribute(ANCHOR_ATTR, '1');
       labelEl.setAttribute(LABEL_ATTR, '1');
       arrow.node.classList.add(ARROW_CLASS);
     }
@@ -276,6 +310,7 @@
     }
     state.last = {
       rows: 1,
+      kind: collapsed ? 'collapsed' : 'fold',
       label: LABELS.includes(normalizeLabel(labelEl.textContent)) ? normalizeLabel(labelEl.textContent) : '',
       height: Math.round(rowBox.height),
       width: Math.round(rowBox.width),
@@ -338,7 +373,17 @@
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     // 只给离线单测用：没有 DOM 时导出纯判定函数。
     if (typeof module === 'object' && module.exports) {
-      module.exports = { LABELS, MAX_ROW_HEIGHT, MIN_ROW_WIDTH, chooseRow, chooseArrow, normalizeLabel, isLabel };
+      module.exports = {
+      LABELS,
+      COLLAPSED_LABEL,
+      MAX_ROW_HEIGHT,
+      MIN_ROW_WIDTH,
+      chooseRow,
+      chooseArrow,
+      normalizeLabel,
+      isLabel,
+      isCollapsedLabel
+    };
     }
     return;
   }
@@ -348,7 +393,18 @@
     if (document.visibilityState === 'visible') schedule();
   });
 
-  const api = { sync, schedule, dispose, LABELS, MAX_ROW_HEIGHT, MIN_ROW_WIDTH, chooseRow, chooseArrow };
+  const api = {
+    sync,
+    schedule,
+    dispose,
+    LABELS,
+    COLLAPSED_LABEL,
+    MAX_ROW_HEIGHT,
+    MIN_ROW_WIDTH,
+    chooseRow,
+    chooseArrow,
+    isCollapsedLabel
+  };
   const previous = window.__liuliFoldRow;
   previous?.dispose?.();
   window.__liuliFoldRow = api;
