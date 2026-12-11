@@ -27,6 +27,11 @@ const SCRIPTS = [
   'renderer/liquid-glass.js',
   // 选中会话的玻璃药丸：排在 liquid-glass.js 之后（要用它的高光贴图 API）。
   'renderer/selection-glass.js',
+  // 折叠置顶行的墨色：pin-row-glass.js 认出行之后要它按局部背景选色。
+  'renderer/fold-row-ink.js',
+  // 折叠置顶聊天那一行的底板：排在 liquid-glass.js 之后（引擎会自动收它的高光），
+  // 排在 index.js 之前（它加好底板后会调 index 的取色钩子）。
+  'renderer/pin-row-glass.js',
   'renderer/index.js'
 ];
 const roots = new Map();

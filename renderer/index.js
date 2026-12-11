@@ -53,7 +53,9 @@
     // 液态玻璃（Backdrop 复刻）：排在最后，浮层材质规则才能盖过 layout.css。
     'liquid-glass.css',
     // 选中会话的玻璃药丸：必须排在 liquid-glass.css 之后，才能关掉行自身的选中底。
-    'selection-glass.css'
+    'selection-glass.css',
+    // 折叠置顶行底板：排在 liquid-glass.css 之后，材质变量与高光层都已就位。
+    'pin-row-glass.css'
   ];
   const STYLE_ID = 'liuli-dsh-theme';
   const WALLPAPER_STYLE_ID = 'liuli-wallpaper-style';
@@ -609,6 +611,13 @@
     };
     const fallback = known ? [wallpaperAvg.r, wallpaperAvg.g, wallpaperAvg.b] : appBg;
     debug.menuRows = syncChatMenuRowInk(b, fallback, [...acrylic, fill], ratio);
+    // 折叠置顶行的墨色由 renderer/fold-row-ink.js 统一负责（同一个模块也跑离线对照），
+    // 这里只在面板材质算完之后把局部背景交过去。
+    const foldRow = window.LiuliFoldRowInk
+      ? window.LiuliFoldRowInk.sync(fallback)
+      : [];
+    debug.foldRow = foldRow;
+    window.__llFoldRowInkDebug = foldRow.length ? foldRow : null;
     // 与本地浮层探针约定：只带结构、RGB 和对比度，不带菜单文案、图片地址或原始像素。
     window.__llPopupInkDebug = debug.menuRows.length ? debug : null;
     return debug;
@@ -631,6 +640,12 @@
     });
   }, true);
   setInterval(schedulePopupInk, 600);
+  // renderer/pin-row-glass.js 加好底板后主动要一次墨色，不必等下一个 600ms 周期。
+  window.__llSyncFoldRowInk = () => {
+    try {
+      syncPopupInk();
+    } catch (e) {}
+  };
   function chromaticSourceFromCanvas(ctx, w, h) {
     let px;
     try {
